@@ -2,7 +2,7 @@
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/RakTikoo/fitslog)
 
-**Point fitslog at a folder tree of telescope FITS files and get one clean night-log CSV — header keywords normalised across instruments — plus an audit of the problem files.**
+**Point fitslog at a folder tree of telescope FITS files and get one clean night-log CSV — header keywords normalised across instruments — plus an audit of the problem files. A second mode checks whether darks, flats, flat-darks and bias frames really match the lights they will calibrate.**
 
 Every observatory, instrument, and capture program spells the same header keywords differently: exposure time is `EXPTIME` here, `EXPOSURE` there, `EXPT` somewhere else; the target is `OBJECT`, `TARGET`, or `OBJNAME`. Building a night log by hand means re-learning those spellings for every folder. fitslog knows the spellings, reads **headers only** (image data is never loaded), recurses the whole tree, and writes one spreadsheet with the same columns for every file — and flags the files that would have silently corrupted your log: corrupt files, missing fields, duplicated keywords, headers with no WCS.
 
@@ -23,14 +23,14 @@ Or install the wheel straight from this repo's release assets (no package
 registry involved):
 
 ```sh
-pip install https://github.com/RakTikoo/fitslog/releases/download/v0.1.0/fitslog-0.1.0-py3-none-any.whl
+pip install https://github.com/RakTikoo/fitslog/releases/download/v0.2.0/fitslog-0.2.0-py3-none-any.whl
 ```
 
 Or install from the git repo with pipx or uv:
 
 ```sh
-pipx install git+https://github.com/RakTikoo/fitslog.git@v0.1.0
-uv tool install --from git+https://github.com/RakTikoo/fitslog.git@v0.1.0 fitslog
+pipx install git+https://github.com/RakTikoo/fitslog.git@v0.2.0
+uv tool install --from git+https://github.com/RakTikoo/fitslog.git@v0.2.0 fitslog
 ```
 
 With Homebrew (macOS/Linux):
@@ -117,9 +117,56 @@ $ fitslog scan /data/night1 --out nightlog.csv [--audit audit.csv]
 - `folder` is the file's directory relative to the folder you scanned (empty for files at the top level).
 - `--audit` is optional; the summary and the flagged-file list are always printed either way.
 
+### Check calibration frames against the lights
+
+```console
+$ fitslog match /data/lights --dark /data/darks --flat /data/flats --bias /data/bias
+```
+
+Each calibration option may be repeated for split folders (for example,
+one dark folder per exposure). Every folder is recursed. The report
+names the light value and the calibration value for each field:
+
+```text
+Calibration match report
+Lights: /data/lights (12 files)
+Temperature tolerance: ±1 °C
+
+DARKS /data/darks (12 files): MISMATCH
+  Gain: MATCH — lights 100; darks 100
+  Offset: MISMATCH — lights 10; darks 25
+  Temperature: MATCH — lights -10 °C; darks -10.4 °C (within ±1 °C)
+  Binning: MATCH — lights 1x1; darks 1x1
+  Dimensions: MATCH — lights 4096x4096; darks 4096x4096
+  Exposure: MATCH — lights 300 s; darks 300 s
+
+Summary: 1 calibration set checked: 0 match, 1 mismatch
+```
+
+What is compared depends on the kind of calibration frame:
+
+- **Darks** — gain (`GAIN`, falling back to `EGAIN`), offset (`OFFSET`), exposure, temperature, binning and image dimensions must match the lights.
+- **Flats** — gain, offset, temperature, binning and dimensions must match the lights, and every flat's filter must be one of the light filters. Flat exposure is *not* compared with the lights: flats normally need a different exposure.
+- **Flat-darks** — when one or more flat folders are supplied, flat-darks are compared with the flats for gain, offset, exposure, temperature, binning and dimensions. Without flats, the camera fields are compared with the lights and exposure is reported as `NOT CHECKED`; the verdict is `INCOMPLETE`, not `MATCH`.
+- **Bias frames** — gain, offset, temperature, binning and dimensions must match the lights, and bias exposure must be 0 seconds.
+
+Temperature reads `CCD-TEMP` first and falls back to `SET-TEMP`, so an
+actual sensor reading can be compared with a set point. The default
+tolerance is ±1 °C; change it with `--temperature-tolerance`.
+
+A missing or non-numeric field is reported as missing — never silently
+passed. The same applies to unreadable files and to a field that is
+missing from some, but not all, frames in a set. A set is `MATCH` only
+when there are no issues. Exit code `0` means every supplied set
+matched; `1` means the check completed with a mismatch or an incomplete
+set; `2` means the check itself could not run (for example, a folder
+does not exist).
+
 ### Which header is used
 
 The primary header, whenever it carries any recognised keyword. If the primary header carries none (a bare primary in front of the real header), the first extension header that carries any recognised keyword is used instead. If no header carries anything, the primary is used and the file is flagged for its missing fields.
+
+Calibration matching follows the same idea, using the first header that carries calibration fields; image dimensions are looked up across all headers, preferring that header.
 
 ### Output columns
 
@@ -169,7 +216,7 @@ Missing a spelling your instrument uses? It's a one-line addition to `ALIASES` �
 $ python3 run_tests.py
 ```
 
-25 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and no-WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
+38 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and no-WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
 
 ## Honest limits
 
@@ -179,6 +226,9 @@ $ python3 run_tests.py
 - One row per file, from one header (see "Which header is used" above). Multi-extension mosaics logged per-extension are out of scope.
 - The alias table covers common spellings, not every observatory that ever existed. If your instrument's spelling is missing, the file shows up with empty columns — the audit's missing-field flags make that visible rather than silent.
 - The WCS audit flags zero axis scales and exactly singular 2×2 CD or PC matrices. It does not check larger matrices, near-singular transforms or sky accuracy.
+- Calibration matching is header-truth only. It can find disagreement between sets, but it cannot detect a wrong value that was written consistently into every header, and it does not judge the image data itself.
+- The ±1 °C temperature tolerance is a practical default, not a camera specification. Tighten or loosen it with `--temperature-tolerance` for your sensor and cooling behaviour.
+- Calibration matching compares the distinct header values found in each folder. It does not decide whether you have *enough* darks, flats or bias frames, and a field missing from part of a set prevents that set from being called a match.
 
 ## Use with an AI agent
 

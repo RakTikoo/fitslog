@@ -19,6 +19,7 @@ import os
 import re
 import warnings
 from collections import Counter
+from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 
@@ -37,6 +38,12 @@ __all__ = [
     "FLAG_INVALID_WCS",
     "FLAG_INVALID_COORDINATE",
     "FLAG_IMPOSSIBLE_VALUE",
+    "TEMPERATURE_TOLERANCE_C",
+    "CalibrationProfile",
+    "CalibrationSetResult",
+    "read_calibration_profile",
+    "check_calibration_sets",
+    "format_calibration_report",
     "scan_directory",
     "write_log_csv",
     "write_audit_csv",
@@ -340,6 +347,470 @@ def _as_float(value):
     # 'nan'/'inf' strings parse as floats but are not usable numbers:
     # treat them as absent so the missing-field flag fires.
     return result if math.isfinite(result) else None
+
+
+# ---------------------------------------------------------------------------
+# Calibration matching
+# ---------------------------------------------------------------------------
+
+#: Actual sensor temperatures rarely sit exactly on the set point.  A
+#: calibration frame counts as temperature-matched when it is within this
+#: many degrees Celsius of a light frame's temperature.
+TEMPERATURE_TOLERANCE_C = 1.0
+
+# Calibration-only keyword spellings.  These do not alter the night-log
+# alias table above: they are the spellings consulted when comparing one
+# folder of frames against another.
+CALIBRATION_FIELD_ALIASES = {
+    "gain": ["GAIN", "EGAIN"],
+    "offset": ["OFFSET"],
+    "exposure": ALIASES["exptime"],
+    # Prefer an actual sensor reading; fall back to the requested set point.
+    "temperature": ["CCD-TEMP", "CCDTEMP", "SET-TEMP", "SETTEMP"],
+    "filter": ALIASES["filter"],
+}
+
+_CALIBRATION_FIELDS = [
+    "gain", "offset", "exposure", "temperature", "binning", "filter",
+    "dimensions",
+]
+
+_FIELD_LABELS = {
+    "gain": "Gain",
+    "offset": "Offset",
+    "exposure": "Exposure",
+    "temperature": "Temperature",
+    "binning": "Binning",
+    "filter": "Filter",
+    "dimensions": "Dimensions",
+}
+
+_KIND_WORDS = {
+    "light": ("light", "lights"),
+    "dark": ("dark", "darks"),
+    "flat": ("flat", "flats"),
+    "flat-dark": ("flat-dark", "flat-darks"),
+    "bias": ("bias frame", "bias frames"),
+}
+
+
+def _first_keyword(mapping, keywords):
+    for keyword in keywords:
+        if keyword in mapping:
+            value = mapping[keyword]
+            if value is not None and _clean_str(value) != "":
+                return value
+    return None
+
+
+def _whole_number(value):
+    number = _as_float(value)
+    if number is None or not float(number).is_integer():
+        return None
+    return int(number)
+
+
+def _image_dimensions(hdul, chosen_header):
+    """First usable 2-D image size, preferring the chosen header."""
+    headers = []
+    for hdu in hdul:
+        if hdu.header is chosen_header:
+            headers.insert(0, hdu.header)
+        else:
+            headers.append(hdu.header)
+    for header in headers:
+        mapping = _header_map(header)
+        if (_whole_number(mapping.get("NAXIS")) or 0) < 2:
+            continue
+        width = _whole_number(mapping.get("NAXIS1"))
+        height = _whole_number(mapping.get("NAXIS2"))
+        if width and height and width > 0 and height > 0:
+            return (width, height)
+    return None
+
+
+def _choose_calibration_header(hdul):
+    """Pick the header carrying the calibration fields.
+
+    Mirrors ``_choose_header``: the primary wins whenever it carries any
+    calibration field; otherwise the first extension carrying one is
+    used.  Image dimensions are looked up across all headers separately,
+    so they do not influence this choice.
+    """
+    def score(mapping):
+        total = 0
+        for keywords in CALIBRATION_FIELD_ALIASES.values():
+            total += any(keyword in mapping for keyword in keywords)
+        total += any(key in mapping for key in ("XBINNING", "YBINNING"))
+        return total
+
+    primary = hdul[0].header
+    primary_map = _header_map(primary)
+    if score(primary_map) > 0 or len(hdul) == 1:
+        return primary, primary_map
+    for hdu in hdul[1:]:
+        mapping = _header_map(hdu.header)
+        if score(mapping) > 0:
+            return hdu.header, mapping
+    return primary, primary_map
+
+
+def _calibration_values(hdul, header, mapping):
+    values = {}
+
+    for name in ("gain", "offset", "exposure", "temperature"):
+        raw = _first_keyword(mapping, CALIBRATION_FIELD_ALIASES[name])
+        values[name] = _as_float(raw)
+
+    raw_filter = _first_keyword(mapping, CALIBRATION_FIELD_ALIASES["filter"])
+    values["filter"] = _clean_str(raw_filter) or None
+
+    xbin = _whole_number(mapping.get("XBINNING"))
+    ybin = _whole_number(mapping.get("YBINNING"))
+    values["binning"] = (
+        (xbin, ybin) if xbin is not None and ybin is not None else None
+    )
+    values["dimensions"] = _image_dimensions(hdul, header)
+    return values
+
+
+@dataclass
+class CalibrationProfile:
+    """The distinct calibration-relevant header values found in a folder."""
+
+    kind: str
+    path: Path
+    file_count: int = 0
+    values: dict = field(
+        default_factory=lambda: {name: [] for name in _CALIBRATION_FIELDS}
+    )
+    missing_counts: Counter = field(default_factory=Counter)
+    unreadable: list = field(default_factory=list)
+
+    @property
+    def readable_count(self):
+        return self.file_count - len(self.unreadable)
+
+    def _add_value(self, name, value):
+        if value is None:
+            self.missing_counts[name] += 1
+            return
+        key = value.casefold() if name == "filter" else value
+        existing = {
+            item.casefold() if name == "filter" else item
+            for item in self.values[name]
+        }
+        if key not in existing:
+            self.values[name].append(value)
+
+
+@dataclass
+class CalibrationSetResult:
+    """One calibration folder's verdict against its reference frames."""
+
+    kind: str
+    path: Path
+    file_count: int
+    verdict: str
+    lines: list
+    issues: list
+
+
+def read_calibration_profile(root, kind):
+    """Read calibration-relevant headers from every FITS file under *root*."""
+    root = Path(root)
+    profile = CalibrationProfile(kind=kind, path=root)
+    for path in find_fits_files(root):
+        profile.file_count += 1
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                with fits.open(path, memmap=False) as hdul:
+                    header, mapping = _choose_calibration_header(hdul)
+                    values = _calibration_values(hdul, header, mapping)
+        except Exception as exc:  # report it as part of the set, never crash
+            profile.unreadable.append(
+                f"{path.name}: {type(exc).__name__}: {exc}"[:200]
+            )
+            continue
+        for name in _CALIBRATION_FIELDS:
+            profile._add_value(name, values[name])
+    return profile
+
+
+def _format_calibration_value(name, value):
+    if name in ("gain", "offset"):
+        return _fmt_number(value)
+    if name == "exposure":
+        return f"{_fmt_number(value)} s"
+    if name == "temperature":
+        return f"{_fmt_number(value)} °C"
+    if name in ("binning", "dimensions"):
+        return "x".join(str(part) for part in value)
+    return str(value)
+
+
+def _format_calibration_values(name, values):
+    return ", ".join(_format_calibration_value(name, value) for value in values)
+
+
+def _values_match(name, reference_values, calibration_values, tolerance):
+    if name == "temperature":
+        return all(
+            any(abs(value - reference) <= tolerance for reference in reference_values)
+            for value in calibration_values
+        )
+    if name == "filter":
+        reference_keys = {value.casefold() for value in reference_values}
+        return all(value.casefold() in reference_keys for value in calibration_values)
+    return all(value in reference_values for value in calibration_values)
+
+
+def _missing_issue(profile, name, *, reference=False):
+    count = profile.missing_counts[name]
+    if not count or not profile.readable_count:
+        return None
+    label = _FIELD_LABELS[name]
+    _singular, plural = _KIND_WORDS[profile.kind]
+    if not profile.values[name]:
+        owner = "reference lights" if reference and profile.kind == "light" else plural
+        return f"{label}: missing from {owner}"
+    return (
+        f"{label}: missing or not numeric in {count} of "
+        f"{profile.readable_count} {plural}"
+    )
+
+
+def _compare_field(
+    lines,
+    issues,
+    name,
+    reference,
+    calibration,
+    tolerance,
+    *,
+    reference_name=None,
+):
+    label = _FIELD_LABELS[name]
+    reference_values = reference.values[name]
+    calibration_values = calibration.values[name]
+    _ref_singular, ref_plural = _KIND_WORDS[reference.kind]
+    _cal_singular, cal_plural = _KIND_WORDS[calibration.kind]
+    ref_label = reference_name or ref_plural
+    field_issues = []
+
+    for profile, is_reference in ((reference, True), (calibration, False)):
+        issue = _missing_issue(profile, name, reference=is_reference)
+        if issue:
+            field_issues.append(issue)
+
+    if reference_values and calibration_values:
+        matched = _values_match(
+            name, reference_values, calibration_values, tolerance
+        )
+        detail = (
+            f"{ref_label} {_format_calibration_values(name, reference_values)}; "
+            f"{cal_plural} {_format_calibration_values(name, calibration_values)}"
+        )
+        if name == "temperature":
+            state = "within" if matched else "outside"
+            detail += f" ({state} ±{_fmt_number(tolerance)} °C)"
+        if not matched:
+            field_issues.append(f"{label}: MISMATCH — {detail}")
+        elif not field_issues:
+            lines.append(f"{label}: MATCH — {detail}")
+            return
+    elif not field_issues:
+        field_issues.append(f"{label}: could not be compared")
+
+    lines.extend(field_issues)
+    issues.extend(field_issues)
+
+
+def _compare_bias_exposure(lines, issues, calibration):
+    name = "exposure"
+    label = _FIELD_LABELS[name]
+    values = calibration.values[name]
+    field_issues = []
+    issue = _missing_issue(calibration, name)
+    if issue:
+        field_issues.append(issue)
+    if values:
+        detail = (
+            "bias exposure must be 0 s; bias frames "
+            f"{_format_calibration_values(name, values)}"
+        )
+        if any(value != 0 for value in values):
+            field_issues.append(f"{label}: MISMATCH — {detail}")
+        elif not field_issues:
+            lines.append(f"{label}: MATCH — {detail}")
+            return
+    elif not field_issues:
+        field_issues.append(f"{label}: could not be compared")
+    lines.extend(field_issues)
+    issues.extend(field_issues)
+
+
+def _combined_flat_profile(profiles):
+    if not profiles:
+        return None
+    combined = CalibrationProfile(kind="flat", path=profiles[0].path)
+    combined.file_count = sum(profile.file_count for profile in profiles)
+    combined.unreadable = [
+        item for profile in profiles for item in profile.unreadable
+    ]
+    for profile in profiles:
+        combined.missing_counts.update(profile.missing_counts)
+        for name in _CALIBRATION_FIELDS:
+            for value in profile.values[name]:
+                combined._add_value(name, value)
+    return combined
+
+
+def _result_for_set(calibration, reference, flat_reference, tolerance):
+    lines = []
+    issues = []
+
+    if calibration.file_count == 0:
+        issue = "No FITS files found in this folder"
+        lines.append(issue)
+        issues.append(issue)
+    if calibration.unreadable:
+        issue = "Unreadable files: " + "; ".join(calibration.unreadable)
+        lines.append(issue)
+        issues.append(issue)
+
+    incomplete = False
+    if calibration.kind == "flat-dark":
+        if flat_reference is not None:
+            effective_reference = flat_reference
+            lines.append("Reference: flats")
+        else:
+            effective_reference = reference
+            incomplete = True
+            lines.append("Reference: lights (no flat set supplied)")
+    else:
+        effective_reference = reference
+
+    # Camera-wide fields use the lights for every set except flat-darks,
+    # whose natural reference is the flats they will calibrate.
+    for name in ("gain", "offset", "temperature", "binning", "dimensions"):
+        _compare_field(
+            lines, issues, name, effective_reference, calibration, tolerance
+        )
+
+    if calibration.kind == "dark":
+        _compare_field(
+            lines, issues, "exposure", reference, calibration, tolerance
+        )
+    elif calibration.kind == "flat":
+        _compare_field(
+            lines, issues, "filter", reference, calibration, tolerance
+        )
+    elif calibration.kind == "flat-dark":
+        if flat_reference is not None:
+            _compare_field(
+                lines,
+                issues,
+                "exposure",
+                flat_reference,
+                calibration,
+                tolerance,
+                reference_name="flats",
+            )
+        else:
+            issue = "Exposure: NOT CHECKED — no flat set was supplied"
+            lines.append(issue)
+    elif calibration.kind == "bias":
+        _compare_bias_exposure(lines, issues, calibration)
+
+    if issues:
+        verdict = "MISMATCH"
+    elif incomplete:
+        verdict = "INCOMPLETE"
+    else:
+        verdict = "MATCH"
+    return CalibrationSetResult(
+        kind=calibration.kind,
+        path=calibration.path,
+        file_count=calibration.file_count,
+        verdict=verdict,
+        lines=lines,
+        issues=issues,
+    )
+
+
+def check_calibration_sets(lights_root, calibration_sets, tolerance=None):
+    """Compare calibration folders against a folder of lights.
+
+    *calibration_sets* is an iterable of ``(kind, root)`` pairs, where kind
+    is one of ``dark``, ``flat``, ``flat-dark`` or ``bias``.  Returns
+    ``(light_profile, [CalibrationSetResult, ...])``.
+    """
+    if tolerance is None:
+        tolerance = TEMPERATURE_TOLERANCE_C
+    tolerance = float(tolerance)
+    if not math.isfinite(tolerance) or tolerance < 0:
+        raise ValueError("temperature tolerance must be a finite number >= 0")
+
+    lights = read_calibration_profile(lights_root, "light")
+    profiles = []
+    for kind, root in calibration_sets:
+        normalised = str(kind).strip().lower().replace("_", "-")
+        if normalised == "dark-flat":
+            normalised = "flat-dark"
+        if normalised not in ("dark", "flat", "flat-dark", "bias"):
+            raise ValueError(f"unknown calibration set kind: {kind}")
+        profiles.append(read_calibration_profile(root, normalised))
+
+    flat_reference = _combined_flat_profile(
+        [profile for profile in profiles if profile.kind == "flat"]
+    )
+    results = [
+        _result_for_set(profile, lights, flat_reference, tolerance)
+        for profile in profiles
+    ]
+    return lights, results
+
+
+def format_calibration_report(lights, results, tolerance=None):
+    """Plain-text calibration-match report, in fitslog's summary style."""
+    if tolerance is None:
+        tolerance = TEMPERATURE_TOLERANCE_C
+    lines = [
+        "Calibration match report",
+        f"Lights: {lights.path} "
+        f"({lights.file_count} file{'s' if lights.file_count != 1 else ''})",
+        f"Temperature tolerance: ±{_fmt_number(tolerance)} °C",
+    ]
+    if lights.file_count == 0:
+        lines.append("Lights: no FITS files found")
+    if lights.unreadable:
+        lines.append("Lights unreadable files: " + "; ".join(lights.unreadable))
+
+    for result in results:
+        lines.append("")
+        _singular, plural = _KIND_WORDS[result.kind]
+        lines.append(
+            f"{plural.upper()} {result.path} "
+            f"({result.file_count} file{'s' if result.file_count != 1 else ''}): "
+            f"{result.verdict}"
+        )
+        lines.extend(f"  {line}" for line in result.lines)
+
+    matches = sum(result.verdict == "MATCH" for result in results)
+    mismatches = sum(result.verdict == "MISMATCH" for result in results)
+    incomplete = sum(result.verdict == "INCOMPLETE" for result in results)
+    lines.append("")
+    summary = (
+        f"Summary: {len(results)} calibration "
+        f"set{'s' if len(results) != 1 else ''} checked: "
+        f"{matches} match, {mismatches} mismatch"
+    )
+    if incomplete:
+        summary += f", {incomplete} incomplete"
+    lines.append(summary)
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------

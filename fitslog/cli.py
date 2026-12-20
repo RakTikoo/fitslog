@@ -2,6 +2,7 @@
 
 Usage:
     fitslog scan /data/night1 --out nightlog.csv [--audit audit.csv]
+    fitslog match /data/lights --dark /data/darks --flat /data/flats
 """
 
 from __future__ import annotations
@@ -10,7 +11,16 @@ import argparse
 import sys
 from pathlib import Path
 
-from .core import scan_directory, summarise, write_audit_csv, write_log_csv
+from .core import (
+    TEMPERATURE_TOLERANCE_C,
+    check_calibration_sets,
+    find_fits_files,
+    format_calibration_report,
+    scan_directory,
+    summarise,
+    write_audit_csv,
+    write_log_csv,
+)
 
 
 def build_parser():
@@ -19,7 +29,8 @@ def build_parser():
         description=(
             "Turn a folder tree of telescope FITS files into one clean "
             "night-log CSV, with header keywords normalised across "
-            "instruments, plus an audit of problem files."
+            "instruments, plus an audit of problem files; or check whether "
+            "calibration frames match the lights they will calibrate."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -36,11 +47,99 @@ def build_parser():
         default=None,
         help="Optional: also write the audit (one row per flag) to this CSV.",
     )
+
+    match = sub.add_parser(
+        "match",
+        help="Check calibration folders against a folder of lights.",
+        description=(
+            "Compare the headers of darks, flats, flat-darks and bias "
+            "frames with the lights (flat-darks are compared with the "
+            "flats when flats are supplied). Temperatures match within "
+            f"±{TEMPERATURE_TOLERANCE_C:g} °C by default."
+        ),
+    )
+    match.add_argument("lights", help="Folder of light frames (recursed).")
+    match.add_argument(
+        "--dark", action="append", default=[], metavar="DIR",
+        help="Folder of dark frames. May be given more than once.",
+    )
+    match.add_argument(
+        "--flat", action="append", default=[], metavar="DIR",
+        help="Folder of flat frames. May be given more than once.",
+    )
+    match.add_argument(
+        "--flat-dark", "--dark-flat", dest="flat_dark",
+        action="append", default=[], metavar="DIR",
+        help="Folder of flat-dark frames. May be given more than once.",
+    )
+    match.add_argument(
+        "--bias", action="append", default=[], metavar="DIR",
+        help="Folder of bias frames. May be given more than once.",
+    )
+    match.add_argument(
+        "--temperature-tolerance", type=float,
+        default=TEMPERATURE_TOLERANCE_C, metavar="DEGREES",
+        help=(
+            "Temperature match tolerance in °C "
+            f"(default: {TEMPERATURE_TOLERANCE_C:g})."
+        ),
+    )
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+
+    if args.command == "match":
+        lights = Path(args.lights)
+        calibration_sets = []
+        for kind, paths in (
+            ("dark", args.dark),
+            ("flat", args.flat),
+            ("flat-dark", args.flat_dark),
+            ("bias", args.bias),
+        ):
+            calibration_sets.extend((kind, Path(path)) for path in paths)
+
+        if args.temperature_tolerance < 0:
+            print(
+                "fitslog: temperature tolerance cannot be negative",
+                file=sys.stderr,
+            )
+            return 2
+        for path in [lights] + [path for _kind, path in calibration_sets]:
+            if not path.is_dir():
+                print(f"fitslog: not a directory: {path}", file=sys.stderr)
+                return 2
+        if not calibration_sets:
+            print(
+                "fitslog: match needs at least one calibration folder "
+                "(--dark, --flat, --flat-dark or --bias)",
+                file=sys.stderr,
+            )
+            return 2
+        if not find_fits_files(lights):
+            print(
+                f"fitslog: no FITS files found in lights folder: {lights}",
+                file=sys.stderr,
+            )
+            return 2
+
+        try:
+            light_profile, results = check_calibration_sets(
+                lights,
+                calibration_sets,
+                tolerance=args.temperature_tolerance,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"fitslog: calibration check failed: {exc}", file=sys.stderr)
+            return 2
+        print(
+            format_calibration_report(
+                light_profile, results, tolerance=args.temperature_tolerance
+            )
+        )
+        return 0 if all(result.verdict == "MATCH" for result in results) else 1
 
     if args.command == "scan":
         root = Path(args.path)

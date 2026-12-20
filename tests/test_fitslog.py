@@ -19,7 +19,9 @@ from fitslog.core import (  # noqa: E402
     FLAG_MISSING_OBJECT,
     FLAG_NO_WCS,
     FLAG_UNREADABLE,
+    check_calibration_sets,
     dec_to_degrees,
+    format_calibration_report,
     ra_to_degrees,
     scan_directory,
 )
@@ -32,11 +34,11 @@ CD_WCS = {
 }
 
 
-def write_fits(path, header_dict):
+def write_fits(path, header_dict, shape=(4, 4)):
     header = fits.Header()
     for key, value in header_dict.items():
         header[key] = value
-    hdu = fits.PrimaryHDU(header=header, data=np.zeros((4, 4), dtype=np.uint8))
+    hdu = fits.PrimaryHDU(header=header, data=np.zeros(shape, dtype=np.uint8))
     hdu.writeto(path, overwrite=True)
 
 
@@ -256,6 +258,182 @@ class TestMissingFields(TempTreeTestCase):
         self.assertIn(FLAG_MISSING_OBJECT, flags)
         self.assertIn(FLAG_MISSING_DATE, flags)
         self.assertIn(FLAG_MISSING_EXPTIME, flags)
+
+
+CALIBRATION_BASE = {
+    "GAIN": 100,
+    "OFFSET": 10,
+    "EXPTIME": 300.0,
+    "CCD-TEMP": -10.0,
+    "XBINNING": 1,
+    "YBINNING": 1,
+    "FILTER": "Ha",
+    "IMAGETYP": "light",
+}
+
+
+def calibration_header(kind, overrides=None):
+    header = dict(CALIBRATION_BASE)
+    if kind == "flat" or kind == "flat-dark":
+        header["EXPTIME"] = 2.0
+    if kind == "bias":
+        header["EXPTIME"] = 0.0
+    for key, value in (overrides or {}).items():
+        if value is None:
+            header.pop(key, None)
+        else:
+            header[key] = value
+    return header
+
+
+class TestCalibrationMatch(TempTreeTestCase):
+    def _write_set(self, name, kind, overrides=None, shape=(4, 4)):
+        folder = self.root / name
+        folder.mkdir(parents=True, exist_ok=True)
+        write_fits(
+            folder / f"{kind.replace('-', '_')}.fits",
+            calibration_header(kind, overrides),
+            shape=shape,
+        )
+        return folder
+
+    def _lights(self, overrides=None):
+        return self._write_set("lights", "light", overrides)
+
+    def _single_result(self, kind, overrides=None, shape=(4, 4),
+                       light_overrides=None):
+        lights = self._lights(light_overrides)
+        folder_name = {
+            "dark": "darks", "flat": "flats", "flat-dark": "flat_darks",
+            "bias": "bias",
+        }[kind]
+        calibration = self._write_set(folder_name, kind, overrides, shape=shape)
+        _lights, results = check_calibration_sets(lights, [(kind, calibration)])
+        self.assertEqual(len(results), 1)
+        return results[0]
+
+    def test_fully_matching_sets(self):
+        lights = self._lights()
+        darks = self._write_set("darks", "dark", {
+            "GAIN": None, "EGAIN": 100, "CCD-TEMP": -10.8,
+        })
+        flats = self._write_set("flats", "flat", {
+            "CCD-TEMP": None, "SET-TEMP": -9.5,
+        })
+        flat_darks = self._write_set("flat_darks", "flat-dark", {
+            "CCD-TEMP": -10.2,
+        })
+        bias = self._write_set("bias", "bias")
+        _lights, results = check_calibration_sets(lights, [
+            ("dark", darks), ("flat", flats),
+            ("flat-dark", flat_darks), ("bias", bias),
+        ])
+        self.assertEqual([r.verdict for r in results], ["MATCH"] * 4)
+        report = format_calibration_report(_lights, results)
+        self.assertIn("Summary: 4 calibration sets checked: 4 match, 0 mismatch",
+                      report)
+
+    def test_gain_mismatch(self):
+        result = self._single_result("dark", {"GAIN": 120})
+        self.assertEqual(result.verdict, "MISMATCH")
+        self.assertTrue(any(
+            line.startswith("Gain: MISMATCH") and "100" in line and "120" in line
+            for line in result.lines
+        ))
+
+    def test_offset_mismatch(self):
+        result = self._single_result("dark", {"OFFSET": 25})
+        self.assertEqual(result.verdict, "MISMATCH")
+        self.assertTrue(any(
+            line.startswith("Offset: MISMATCH") and "10" in line and "25" in line
+            for line in result.lines
+        ))
+
+    def test_dark_exposure_mismatch(self):
+        result = self._single_result("dark", {"EXPTIME": 60.0})
+        self.assertEqual(result.verdict, "MISMATCH")
+        self.assertTrue(any(
+            line.startswith("Exposure: MISMATCH")
+            and "300 s" in line and "60 s" in line
+            for line in result.lines
+        ))
+
+    def test_temperature_outside_tolerance(self):
+        result = self._single_result("dark", {"CCD-TEMP": -8.9})
+        self.assertEqual(result.verdict, "MISMATCH")
+        self.assertTrue(any(
+            line.startswith("Temperature: MISMATCH")
+            and "-10 °C" in line and "-8.9 °C" in line
+            and "outside ±1 °C" in line
+            for line in result.lines
+        ))
+
+    def test_binning_mismatch(self):
+        result = self._single_result("dark", {"XBINNING": 2})
+        self.assertEqual(result.verdict, "MISMATCH")
+        self.assertTrue(any(
+            line.startswith("Binning: MISMATCH")
+            and "1x1" in line and "2x1" in line
+            for line in result.lines
+        ))
+
+    def test_flat_filter_mismatch(self):
+        result = self._single_result("flat", {"FILTER": "R"})
+        self.assertEqual(result.verdict, "MISMATCH")
+        self.assertTrue(any(
+            line.startswith("Filter: MISMATCH")
+            and "Ha" in line and "R" in line
+            for line in result.lines
+        ))
+
+    def test_size_mismatch(self):
+        result = self._single_result("dark", shape=(4, 2))
+        self.assertEqual(result.verdict, "MISMATCH")
+        self.assertTrue(any(
+            line.startswith("Dimensions: MISMATCH")
+            and "4x4" in line and "2x4" in line
+            for line in result.lines
+        ))
+
+    def test_missing_headers_are_reported(self):
+        result = self._single_result("dark", {
+            "GAIN": None, "OFFSET": None, "CCD-TEMP": None,
+            "XBINNING": None,
+        })
+        self.assertEqual(result.verdict, "MISMATCH")
+        text = "\n".join(result.lines)
+        self.assertIn("Gain: missing from darks", text)
+        self.assertIn("Offset: missing from darks", text)
+        self.assertIn("Temperature: missing from darks", text)
+        self.assertIn("Binning: missing from darks", text)
+
+    def test_calibration_header_in_extension_when_primary_is_bare(self):
+        lights = self._lights()
+        darks = self.root / "darks"
+        darks.mkdir()
+        primary = fits.PrimaryHDU()
+        header = fits.Header()
+        for key, value in calibration_header("dark").items():
+            header[key] = value
+        image = fits.ImageHDU(header=header, data=np.zeros((4, 4)))
+        fits.HDUList([primary, image]).writeto(
+            darks / "dark.fits", overwrite=True
+        )
+        _lights, results = check_calibration_sets(lights, [("dark", darks)])
+        self.assertEqual(results[0].verdict, "MATCH")
+
+    def test_cli_match_exit_codes(self):
+        from fitslog.cli import main
+
+        lights = self._lights()
+        darks = self._write_set("darks", "dark")
+        self.assertEqual(main(["match", str(lights), "--dark", str(darks)]), 0)
+
+        bad_darks = self._write_set("bad_darks", "dark", {"GAIN": 101})
+        self.assertEqual(
+            main(["match", str(lights), "--dark", str(bad_darks)]), 1)
+        self.assertEqual(
+            main(["match", str(self.root / "missing"), "--dark", str(darks)]), 2)
 
 
 class TestAdversarial(TempTreeTestCase):

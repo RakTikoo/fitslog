@@ -1,6 +1,6 @@
 ---
 name: fitslog
-description: Turn a folder tree of telescope FITS files into one night-log CSV with header keywords normalised across instruments (EXPTIME/EXPOSURE/EXPT, OBJECT/TARGET/OBJNAME and more), plus an audit flagging corrupt files, missing fields, duplicated keywords and headers with no WCS. Use when asked to build a night log, catalogue or inventory a folder of FITS files, summarise an observing night, or check FITS headers for problems. Not for rendering FITS files as contact-sheet images (use fitspeek), converting observation times to BJD_TDB (use bjd), or cross-matching catalogues (use epochmatch).
+description: Turn a folder tree of telescope FITS files into one night-log CSV with header keywords normalised across instruments (EXPTIME/EXPOSURE/EXPT, OBJECT/TARGET/OBJNAME and more), plus an audit flagging corrupt files, missing fields, duplicated keywords and headers with no WCS. Also check whether dark, flat, flat-dark and bias frames match the lights they will calibrate. Use when asked to build a night log, catalogue or inventory a folder of FITS files, summarise an observing night, check FITS headers for problems, or verify calibration-frame compatibility. Not for rendering FITS files as contact-sheet images (use fitspeek), converting observation times to BJD_TDB (use bjd), or cross-matching catalogues (use epochmatch).
 license: MIT
 compatibility: Requires Python 3.10+ and Astropy. Installing needs network access to GitHub; the tool itself runs fully offline and reads headers only.
 ---
@@ -14,6 +14,10 @@ never loaded — and writes one night-log CSV with the same columns for
 every file, normalising the keyword spellings different instruments use
 for the same thing. A second, optional audit CSV flags the problem
 files: corrupt files, missing fields, duplicated keywords, no WCS.
+
+Its `match` mode compares a folder of lights with folders of darks,
+flats, flat-darks and bias frames, and reports field-by-field whether
+the calibration frames match the frames they will calibrate.
 
 ## Install
 
@@ -37,6 +41,15 @@ fitslog scan /data/night1 --out nightlog.csv --audit audit.csv
   which get a mostly-empty row and an audit entry. A corrupt file never
   stops the scan.
 
+To check calibration frames:
+
+```bash
+fitslog match /data/lights --dark /data/darks --flat /data/flats --bias /data/bias
+```
+
+Each of `--dark`, `--flat`, `--flat-dark` and `--bias` may be repeated
+for split folders. Every folder is recursed.
+
 ## Reading the results
 
 The night log's columns are `file, folder, date_obs, object, filter,
@@ -45,8 +58,23 @@ image_type`. `folder` is relative to the folder scanned. `date_obs` is
 copied as written in the header (not re-formatted); RA/Dec come out as
 decimal degrees, with sexagesimal strings converted.
 
-Exit code `0` means the scan completed — it does **not** mean the files
-were clean. The verdict is in the printed summary (`Files scanned`,
+For `match`, the report gives one verdict per calibration folder and
+names the reference and calibration values field by field. Darks are
+compared with the lights on gain (`GAIN` or `EGAIN`), offset, exposure,
+temperature, binning and dimensions. Flats use the same camera fields
+plus filter — every flat filter must occur among the lights — but flat
+exposure is not compared with light exposure. Flat-darks are compared
+with the supplied flats, including exposure; without flats, their
+exposure is `NOT CHECKED` and the verdict is `INCOMPLETE`. Bias frames
+use the lights' camera fields and must have 0-second exposure.
+Temperature prefers `CCD-TEMP` and falls back to `SET-TEMP`; the default
+tolerance is ±1 °C (`--temperature-tolerance` changes it). Missing or
+non-numeric fields are reported as missing, never silently passed.
+For `match`, exit code `0` means every set matched, `1` means a
+mismatch or incomplete set, and `2` means the check could not run.
+
+For `scan`, exit code `0` means the scan completed — it does **not**
+mean the files were clean. The verdict is in the printed summary (`Files scanned`,
 `Rows written`, `Flagged files`, top flags, then the flagged-file list)
 and in the audit CSV, which has one row per flag with a `detail` column.
 The flags are: `unreadable` (not openable as FITS at all), `missing_object`,
@@ -78,3 +106,7 @@ be trusted.
   missing spelling shows up as empty columns, made visible by the
   missing-field flags rather than silently.
 - The WCS audit flags zero axis scales and exactly singular 2×2 CD or PC matrices. It does not check larger matrices, near-singular transforms or sky accuracy.
+- Calibration matching is header-truth only: it cannot detect a wrong
+  value written consistently into every header, judge image quality, or
+  decide whether enough calibration frames were taken. The ±1 °C
+  temperature tolerance is a practical default, not a camera spec.
