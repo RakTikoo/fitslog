@@ -60,6 +60,27 @@ class TempTreeTestCase(unittest.TestCase):
         self._tmp.cleanup()
 
 
+class TestValueRanges(TempTreeTestCase):
+    def test_inclusive_limits_and_normal_values(self):
+        for ra, dec, exposure in [(0, -90, 0), (360, 90, 10), (12, 45, 1)]:
+            with self.subTest(ra=ra, dec=dec, exposure=exposure):
+                write_fits(self.root / "ok.fits", {"RA": ra, "DEC": dec, "EXPTIME": exposure})
+                _, audits = scan_directory(self.root)
+                self.assertNotIn("impossible_value", flags_for(audits, "ok.fits"))
+
+    def test_each_invalid_field_is_named_and_kept_in_the_log(self):
+        for ra, dec in [(-0.001, 90.001), (360.001, -90.001)]:
+            with self.subTest(ra=ra, dec=dec):
+                write_fits(self.root / "bad.fits", {"OBJRA": ra, "OBJDEC": dec, "EXPOSURE": -0.5})
+                rows, audits = scan_directory(self.root)
+                details = [a["detail"] for a in audits if a["flag"] == "impossible_value"]
+                self.assertCountEqual([d.split(":")[0] for d in details], ["RA", "DEC", "EXPTIME"])
+                row = row_for(rows, "bad.fits")
+                self.assertEqual(float(row["ra_deg"]), ra)
+                self.assertEqual(float(row["dec_deg"]), dec)
+                self.assertEqual(float(row["exptime_s"]), -0.5)
+
+
 class TestAliasNormalisation(TempTreeTestCase):
     """(1) Three files, three keyword spellings, identical columns."""
 

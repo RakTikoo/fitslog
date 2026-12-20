@@ -52,7 +52,8 @@ and in the audit CSV, which has one row per flag with a `detail` column.
 The flags are: `unreadable` (not openable as FITS at all), `missing_object`,
 `missing_date`, `missing_exptime`, `duplicate_keyword` (detail names the
 keyword; the first value is the one logged), `no_wcs`,
-`invalid_wcs` (zero axis scale or singular 2×2 CD or PC matrix), and
+`invalid_wcs` (zero axis scale or singular 2×2 CD or PC matrix),
+`impossible_value` (negative exposure or out-of-range RA or Dec), and
 `invalid_coordinate` (that axis is left empty in the log, never filled
 with raw text).
 
@@ -65,9 +66,9 @@ be trusted.
 - Headers only: fitslog cannot tell you a frame is clouded out or out of
   focus. A file whose data section is corrupt but whose header is intact
   scans cleanly; only files unopenable as FITS are flagged `unreadable`.
-- Values are not range-checked: a negative exposure time or an
-  out-of-range coordinate is logged as written. Only unparseable
-  coordinates are flagged.
+- The audit checks exposure time (zero or more), RA (0 to 360 degrees)
+  and Dec (-90 to 90 degrees). Endpoints are included. Values outside
+  these ranges remain in the log.
 - `date_obs` is not normalised beyond choosing between the two spellings;
   two instruments can still write different date formats.
 - One row per file, from one header (the primary header, or the first

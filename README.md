@@ -140,6 +140,7 @@ The primary header, whenever it carries any recognised keyword. If the primary h
 | `duplicate_keyword` | A keyword appears more than once in the header (detail names it). `COMMENT`, `HISTORY`, and `HIERARCH` cards are exempt — they repeat legitimately. The first value is the one logged. |
 | `no_wcs` | No WCS in the header: no CD matrix, no PC matrix, and no `CDELT`. |
 | `invalid_wcs` | Zero `CDELT1` or `CDELT2`, or a singular 2×2 CD or PC matrix. The detail names the problem. |
+| `impossible_value` | Negative exposure time, RA outside 0 to 360 degrees or Dec outside -90 to 90 degrees. The audit names each affected field and the log retains the numeric values. |
 | `invalid_coordinate` | An RA or Dec value was present but could not be parsed as a number or sexagesimal (detail names the axis and the raw value). The `ra_deg`/`dec_deg` column is left empty for that axis rather than carrying raw text. |
 
 ## The alias table
@@ -173,7 +174,7 @@ $ python3 run_tests.py
 ## Honest limits
 
 - Headers only: fitslog never looks at image data, so it cannot tell you a frame is clouded out or out of focus — only that its header is complete or not. For the same reason a file whose *data* section is truncated or corrupt but whose header is intact will scan cleanly; only files that cannot be opened as FITS at all are flagged `unreadable`.
-- Values are not range-checked: a negative exposure time or an out-of-range coordinate is logged as written (only unparseable coordinates are flagged, as `invalid_coordinate`).
+- Range checks cover only exposure time, RA and Dec. The endpoints are valid, including zero exposure and RA of 360 degrees. The audit never clamps or wraps a value.
 - `date_obs` is not normalised beyond choosing between the two spellings; two instruments can still write different date *formats*.
 - One row per file, from one header (see "Which header is used" above). Multi-extension mosaics logged per-extension are out of scope.
 - The alias table covers common spellings, not every observatory that ever existed. If your instrument's spelling is missing, the file shows up with empty columns — the audit's missing-field flags make that visible rather than silent.

@@ -36,6 +36,7 @@ __all__ = [
     "FLAG_NO_WCS",
     "FLAG_INVALID_WCS",
     "FLAG_INVALID_COORDINATE",
+    "FLAG_IMPOSSIBLE_VALUE",
     "scan_directory",
     "write_log_csv",
     "write_audit_csv",
@@ -79,6 +80,7 @@ FLAG_DUPLICATE_KEYWORD = "duplicate_keyword"
 FLAG_NO_WCS = "no_wcs"
 FLAG_INVALID_WCS = "invalid_wcs"
 FLAG_INVALID_COORDINATE = "invalid_coordinate"
+FLAG_IMPOSSIBLE_VALUE = "impossible_value"
 
 FITS_SUFFIXES = {".fits", ".fit", ".fts"}
 
@@ -385,14 +387,20 @@ def _scan_one(path, root):
     # column is left empty and the file is flagged instead.
     ra_raw = _first(mapping, "ra")
     try:
-        row["ra_deg"] = _fmt_number(ra_to_degrees(ra_raw))
+        ra = ra_to_degrees(ra_raw)
+        row["ra_deg"] = _fmt_number(ra)
+        if ra is not None and not 0 <= ra <= 360:
+            flag(FLAG_IMPOSSIBLE_VALUE, f"RA: {ra} degrees outside 0 to 360")
     except (TypeError, ValueError):
         row["ra_deg"] = ""
         if ra_raw is not None:
             flag(FLAG_INVALID_COORDINATE, f"RA: {_clean_str(ra_raw)}")
     dec_raw = _first(mapping, "dec")
     try:
-        row["dec_deg"] = _fmt_number(dec_to_degrees(dec_raw))
+        dec = dec_to_degrees(dec_raw)
+        row["dec_deg"] = _fmt_number(dec)
+        if dec is not None and not -90 <= dec <= 90:
+            flag(FLAG_IMPOSSIBLE_VALUE, f"DEC: {dec} degrees outside -90 to 90")
     except (TypeError, ValueError):
         row["dec_deg"] = ""
         if dec_raw is not None:
@@ -404,6 +412,8 @@ def _scan_one(path, root):
         flag(FLAG_MISSING_DATE)
     if exptime is None:
         flag(FLAG_MISSING_EXPTIME)
+    elif exptime < 0:
+        flag(FLAG_IMPOSSIBLE_VALUE, f"EXPTIME: {exptime} seconds below zero")
     if duplicates:
         flag(FLAG_DUPLICATE_KEYWORD, ", ".join(duplicates))
     if not _has_wcs(mapping):
