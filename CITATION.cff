@@ -3,7 +3,7 @@ message: "If you use this software, please cite it as below."
 authors:
   - name: RakTikoo
 title: "fitslog: turn a folder tree of FITS files into one night-log CSV, with an audit of problem files"
-version: 0.2.0
+version: 0.3.0
 date-released: 2026-12-20
 license: MIT
 url: "https://github.com/RakTikoo/fitslog"
@@ -12,8 +12,9 @@ abstract: >-
   Scans a folder tree of telescope FITS files (headers only) and writes
   one night-log CSV with header keywords normalised across instruments,
   plus an audit flagging corrupt files, missing fields, duplicated
-  keywords and headers with no WCS, and a check that calibration frames
-  match the lights they will calibrate.
+  keywords and headers with no WCS, a check that calibration frames
+  match the lights they will calibrate, and a per-target
+  integration-time tally.
 keywords:
   - astronomy
   - FITS

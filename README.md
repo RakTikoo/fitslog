@@ -2,7 +2,7 @@
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/RakTikoo/fitslog)
 
-**Point fitslog at a folder tree of telescope FITS files and get one clean night-log CSV — header keywords normalised across instruments — plus an audit of the problem files. A second mode checks whether darks, flats, flat-darks and bias frames really match the lights they will calibrate.**
+**Point fitslog at a folder tree of telescope FITS files and get one clean night-log CSV — header keywords normalised across instruments — plus an audit of the problem files. A second mode checks whether darks, flats, flat-darks and bias frames really match the lights they will calibrate. A third adds up integration time per target.**
 
 Every observatory, instrument, and capture program spells the same header keywords differently: exposure time is `EXPTIME` here, `EXPOSURE` there, `EXPT` somewhere else; the target is `OBJECT`, `TARGET`, or `OBJNAME`. Building a night log by hand means re-learning those spellings for every folder. fitslog knows the spellings, reads **headers only** (image data is never loaded), recurses the whole tree, and writes one spreadsheet with the same columns for every file — and flags the files that would have silently corrupted your log: corrupt files, missing fields, duplicated keywords, headers with no WCS.
 
@@ -23,14 +23,14 @@ Or install the wheel straight from this repo's release assets (no package
 registry involved):
 
 ```sh
-pip install https://github.com/RakTikoo/fitslog/releases/download/v0.2.0/fitslog-0.2.0-py3-none-any.whl
+pip install https://github.com/RakTikoo/fitslog/releases/download/v0.3.0/fitslog-0.3.0-py3-none-any.whl
 ```
 
 Or install from the git repo with pipx or uv:
 
 ```sh
-pipx install git+https://github.com/RakTikoo/fitslog.git@v0.2.0
-uv tool install --from git+https://github.com/RakTikoo/fitslog.git@v0.2.0 fitslog
+pipx install git+https://github.com/RakTikoo/fitslog.git@v0.3.0
+uv tool install --from git+https://github.com/RakTikoo/fitslog.git@v0.3.0 fitslog
 ```
 
 With Homebrew (macOS/Linux):
@@ -162,6 +162,53 @@ matched; `1` means the check completed with a mismatch or an incomplete
 set; `2` means the check itself could not run (for example, a folder
 does not exist).
 
+### Add up integration time per target
+
+```console
+$ fitslog tally /data/night1
+```
+
+The tally recurses the folder and sums the exposure time of the light
+frames, grouped by target (`OBJECT`, or its `TARGET`/`OBJNAME`
+spellings), with a per-filter breakdown and a grand total — the
+"how many usable hours do I have on this target?" bookkeeping, done
+from the headers instead of by hand:
+
+```text
+Integration tally
+Folder: /data/night1 (9 files)
+
+M42: 5 frames, 0.28 h (1020 s)
+  Ha: 3 frames, 0.25 h (900 s)
+  R: 2 frames, 0.03 h (120 s)
+NGC 7000: 1 frame, 0.17 h (600 s)
+  Ha: 1 frame, 0.17 h (600 s)
+
+Grand total: 6 frames, 0.45 h (1620 s)
+Excluded (no usable exposure time): 1 frame: m42_short.fits
+Excluded calibration frames (IMAGETYP flat, dark or bias): 2
+```
+
+The rules are deliberately plain, and nothing is dropped silently:
+
+- Frames are grouped by the target name exactly as written; frames
+  whose header names no target are totalled under
+  `(no target in header)`, never merged into a named target. A
+  target's per-filter subtotals appear when any of its frames names a
+  filter; frames without one are subtotalled as `(no filter)` so the
+  parts still add up to the whole.
+- Frames whose `IMAGETYP` marks them as flat, dark or bias are
+  excluded from the sums and counted in the report. If no file in the
+  tree has an `IMAGETYP` at all, everything is tallied as lights and
+  the report says so; if only some files carry one, the tallied frames
+  without one are counted as lights and the report says how many.
+- Frames with no usable exposure time (missing, not a number, or
+  negative) are excluded from the sums and named in the report.
+  Unreadable files are named too.
+- Exit code `0` means the tally completed (exclusions are reported,
+  not failures); `2` means it could not run (for example, the folder
+  does not exist or holds no FITS files).
+
 ### Which header is used
 
 The primary header, whenever it carries any recognised keyword. If the primary header carries none (a bare primary in front of the real header), the first extension header that carries any recognised keyword is used instead. If no header carries anything, the primary is used and the file is flagged for its missing fields.
@@ -216,7 +263,7 @@ Missing a spelling your instrument uses? It's a one-line addition to `ALIASES` �
 $ python3 run_tests.py
 ```
 
-38 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and no-WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
+47 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and no-WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, integration-tally tests for per-target and per-filter totals, missing targets, unusable exposure times and calibration frames mixed into the tree (with and without `IMAGETYP`), and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
 
 ## Honest limits
 
@@ -229,6 +276,8 @@ $ python3 run_tests.py
 - Calibration matching is header-truth only. It can find disagreement between sets, but it cannot detect a wrong value that was written consistently into every header, and it does not judge the image data itself.
 - The ±1 °C temperature tolerance is a practical default, not a camera specification. Tighten or loosen it with `--temperature-tolerance` for your sensor and cooling behaviour.
 - Calibration matching compares the distinct header values found in each folder. It does not decide whether you have *enough* darks, flats or bias frames, and a field missing from part of a set prevents that set from being called a match.
+- The tally sums what the headers claim. It cannot judge whether a frame is usable — a clouded-out or out-of-focus sub counts its full exposure time. It is bookkeeping, not quality culling.
+- The tally's calibration exclusion relies on `IMAGETYP`. Frames with no `IMAGETYP` are counted as lights (the report says how many), and an `IMAGETYP` value the classifier does not recognise as flat, dark or bias is treated as a light frame.
 
 ## Use with an AI agent
 

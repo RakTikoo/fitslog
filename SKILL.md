@@ -1,6 +1,6 @@
 ---
 name: fitslog
-description: Turn a folder tree of telescope FITS files into one night-log CSV with header keywords normalised across instruments (EXPTIME/EXPOSURE/EXPT, OBJECT/TARGET/OBJNAME and more), plus an audit flagging corrupt files, missing fields, duplicated keywords and headers with no WCS. Also check whether dark, flat, flat-dark and bias frames match the lights they will calibrate. Use when asked to build a night log, catalogue or inventory a folder of FITS files, summarise an observing night, check FITS headers for problems, or verify calibration-frame compatibility. Not for rendering FITS files as contact-sheet images (use fitspeek), converting observation times to BJD_TDB (use bjd), or cross-matching catalogues (use epochmatch).
+description: Turn a folder tree of telescope FITS files into one night-log CSV with header keywords normalised across instruments (EXPTIME/EXPOSURE/EXPT, OBJECT/TARGET/OBJNAME and more), plus an audit flagging corrupt files, missing fields, duplicated keywords and headers with no WCS. Also check whether dark, flat, flat-dark and bias frames match the lights they will calibrate, and add up integration time per target. Use when asked to build a night log, catalogue or inventory a folder of FITS files, summarise an observing night, check FITS headers for problems, verify calibration-frame compatibility, or total the exposure time collected on each target. Not for rendering FITS files as contact-sheet images (use fitspeek), converting observation times to BJD_TDB (use bjd), or cross-matching catalogues (use epochmatch).
 license: MIT
 compatibility: Requires Python 3.10+ and Astropy. Installing needs network access to GitHub; the tool itself runs fully offline and reads headers only.
 ---
@@ -18,6 +18,10 @@ files: corrupt files, missing fields, duplicated keywords, no WCS.
 Its `match` mode compares a folder of lights with folders of darks,
 flats, flat-darks and bias frames, and reports field-by-field whether
 the calibration frames match the frames they will calibrate.
+
+Its `tally` mode sums the exposure time of the light frames in a
+folder tree per target, with a per-filter breakdown — the integration
+bookkeeping observers otherwise keep by hand.
 
 ## Install
 
@@ -50,6 +54,14 @@ fitslog match /data/lights --dark /data/darks --flat /data/flats --bias /data/bi
 Each of `--dark`, `--flat`, `--flat-dark` and `--bias` may be repeated
 for split folders. Every folder is recursed.
 
+To add up integration time per target:
+
+```bash
+fitslog tally /data/night1
+```
+
+The folder is recursed; there are no options.
+
 ## Reading the results
 
 The night log's columns are `file, folder, date_obs, object, filter,
@@ -72,6 +84,18 @@ tolerance is ±1 °C (`--temperature-tolerance` changes it). Missing or
 non-numeric fields are reported as missing, never silently passed.
 For `match`, exit code `0` means every set matched, `1` means a
 mismatch or incomplete set, and `2` means the check could not run.
+
+For `tally`, the report lists each target with its frame count and
+total exposure (hours and seconds), per-filter subtotals when any
+frame for the target names a filter, and a grand total. Targets are
+grouped by the name exactly as written; frames naming no target are
+totalled under `(no target in header)`. Frames whose `IMAGETYP` marks
+them as flat, dark or bias are excluded and counted; frames with no
+usable exposure time (missing, not a number, or negative) are excluded
+and named; unreadable files are named. If no file carries an
+`IMAGETYP`, everything is tallied as lights and the report says so.
+For `tally`, exit code `0` means the tally completed (exclusions are
+reported, not failures) and `2` means it could not run.
 
 For `scan`, exit code `0` means the scan completed — it does **not**
 mean the files were clean. The verdict is in the printed summary (`Files scanned`,
@@ -110,3 +134,8 @@ be trusted.
   value written consistently into every header, judge image quality, or
   decide whether enough calibration frames were taken. The ±1 °C
   temperature tolerance is a practical default, not a camera spec.
+- The tally is header-truth only too: it sums the exposure times the
+  headers claim and cannot judge whether a frame is usable — a
+  clouded-out sub counts in full. It is bookkeeping, not quality
+  culling. Its calibration exclusion relies on `IMAGETYP`; frames
+  without one are counted as lights, as the report states.

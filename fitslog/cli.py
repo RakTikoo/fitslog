@@ -3,6 +3,7 @@
 Usage:
     fitslog scan /data/night1 --out nightlog.csv [--audit audit.csv]
     fitslog match /data/lights --dark /data/darks --flat /data/flats
+    fitslog tally /data/night1
 """
 
 from __future__ import annotations
@@ -16,8 +17,10 @@ from .core import (
     check_calibration_sets,
     find_fits_files,
     format_calibration_report,
+    format_tally_report,
     scan_directory,
     summarise,
+    tally_directory,
     write_audit_csv,
     write_log_csv,
 )
@@ -29,8 +32,9 @@ def build_parser():
         description=(
             "Turn a folder tree of telescope FITS files into one clean "
             "night-log CSV, with header keywords normalised across "
-            "instruments, plus an audit of problem files; or check whether "
-            "calibration frames match the lights they will calibrate."
+            "instruments, plus an audit of problem files; check whether "
+            "calibration frames match the lights they will calibrate; or "
+            "add up integration time per target."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -84,6 +88,19 @@ def build_parser():
             f"(default: {TEMPERATURE_TOLERANCE_C:g})."
         ),
     )
+
+    tally = sub.add_parser(
+        "tally",
+        help="Add up integration time per target in a folder tree.",
+        description=(
+            "Sum the exposure time of the light frames under a folder, "
+            "grouped by target (OBJECT) with a per-filter breakdown. "
+            "Frames whose IMAGETYP marks them as flat, dark or bias are "
+            "excluded and counted; frames with no usable exposure time "
+            "are excluded and named."
+        ),
+    )
+    tally.add_argument("path", help="Root folder to tally (recursed).")
     return parser
 
 
@@ -140,6 +157,20 @@ def main(argv=None):
             )
         )
         return 0 if all(result.verdict == "MATCH" for result in results) else 1
+
+    if args.command == "tally":
+        root = Path(args.path)
+        if not root.is_dir():
+            print(f"fitslog: not a directory: {root}", file=sys.stderr)
+            return 2
+        if not find_fits_files(root):
+            print(
+                f"fitslog: no FITS files found in folder: {root}",
+                file=sys.stderr,
+            )
+            return 2
+        print(format_tally_report(tally_directory(root)))
+        return 0
 
     if args.command == "scan":
         root = Path(args.path)

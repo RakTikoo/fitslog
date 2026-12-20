@@ -22,8 +22,10 @@ from fitslog.core import (  # noqa: E402
     check_calibration_sets,
     dec_to_degrees,
     format_calibration_report,
+    format_tally_report,
     ra_to_degrees,
     scan_directory,
+    tally_directory,
 )
 
 CD_WCS = {
@@ -434,6 +436,149 @@ class TestCalibrationMatch(TempTreeTestCase):
             main(["match", str(lights), "--dark", str(bad_darks)]), 1)
         self.assertEqual(
             main(["match", str(self.root / "missing"), "--dark", str(darks)]), 2)
+
+
+class TestIntegrationTally(TempTreeTestCase):
+    def test_one_target_mixed_filters(self):
+        base = {"OBJECT": "M42", "IMAGETYP": "object"}
+        write_fits(self.root / "ha1.fits", {**base, "EXPTIME": 300.0, "FILTER": "Ha"})
+        write_fits(self.root / "ha2.fits", {**base, "EXPTIME": 300.0, "FILTER": "Ha"})
+        write_fits(self.root / "r1.fits", {**base, "EXPTIME": 60.0, "FILTER": "R"})
+        write_fits(self.root / "nofilt.fits", {**base, "EXPTIME": 40.0})
+        result = tally_directory(self.root)
+        self.assertEqual(result.file_count, 4)
+        self.assertEqual(result.tallied_frames, 4)
+        self.assertEqual(result.total_seconds, 700.0)
+        self.assertEqual(result.excluded_no_exptime, [])
+        self.assertEqual(result.excluded_calibration, 0)
+        self.assertEqual(len(result.targets), 1)
+        group = result.targets[0]
+        self.assertEqual(group.target, "M42")
+        self.assertEqual(group.frames, 4)
+        self.assertEqual(group.seconds, 700.0)
+        self.assertEqual(group.filters["Ha"].frames, 2)
+        self.assertEqual(group.filters["Ha"].seconds, 600.0)
+        self.assertEqual(group.filters["R"].seconds, 60.0)
+        self.assertEqual(group.filters[""].seconds, 40.0)
+        report = format_tally_report(result)
+        self.assertIn("M42: 4 frames, 0.19 h (700 s)", report)
+        self.assertIn("  Ha: 2 frames, 0.17 h (600 s)", report)
+        self.assertIn("  (no filter): 1 frame, 0.01 h (40 s)", report)
+        self.assertIn("Grand total: 4 frames, 0.19 h (700 s)", report)
+
+    def test_two_targets_sorted_by_total(self):
+        write_fits(self.root / "a.fits", {"OBJECT": "M42", "EXPTIME": 100.0})
+        write_fits(self.root / "b.fits", {"TARGET": "NGC 7000", "EXPOSURE": 500.0})
+        result = tally_directory(self.root)
+        self.assertEqual(
+            [group.target for group in result.targets], ["NGC 7000", "M42"])
+        self.assertEqual(result.total_seconds, 600.0)
+        # No filters anywhere: no per-filter subtotal lines are printed.
+        report = format_tally_report(result)
+        self.assertFalse(
+            any(line.startswith("  ") for line in report.splitlines()))
+
+    def test_missing_object_gets_own_group(self):
+        write_fits(self.root / "named.fits", {"OBJECT": "M42", "EXPTIME": 100.0})
+        write_fits(self.root / "anon.fits", {"EXPTIME": 50.0, "FILTER": "V"})
+        result = tally_directory(self.root)
+        groups = {group.target: group for group in result.targets}
+        self.assertIn("", groups)
+        self.assertEqual(groups[""].seconds, 50.0)
+        self.assertEqual(groups["M42"].seconds, 100.0)
+        self.assertIn("(no target in header): 1 frame, 0.01 h (50 s)",
+                      format_tally_report(result))
+
+    def test_missing_exptime_excluded_and_named(self):
+        write_fits(self.root / "good.fits", {"OBJECT": "M42", "EXPTIME": 120.0})
+        sub = self.root / "sub"
+        sub.mkdir()
+        write_fits(sub / "noexp.fits", {"OBJECT": "M42"})
+        write_fits(self.root / "badexp.fits",
+                   {"OBJECT": "M42", "EXPTIME": "soon"})
+        write_fits(self.root / "negexp.fits",
+                   {"OBJECT": "M42", "EXPTIME": -5.0})
+        result = tally_directory(self.root)
+        self.assertEqual(result.tallied_frames, 1)
+        self.assertEqual(result.total_seconds, 120.0)
+        self.assertEqual(
+            sorted(result.excluded_no_exptime),
+            ["badexp.fits", "negexp.fits", "sub/noexp.fits"],
+        )
+        report = format_tally_report(result)
+        self.assertIn("Excluded (no usable exposure time): 3 frames", report)
+        self.assertIn("sub/noexp.fits", report)
+
+    def test_calibration_frames_excluded_when_imagetyp_present(self):
+        write_fits(self.root / "light1.fits",
+                   {"OBJECT": "M42", "EXPTIME": 300.0, "IMAGETYP": "object"})
+        write_fits(self.root / "light2.fits",
+                   {"OBJECT": "M42", "EXPTIME": 300.0, "IMAGETYP": "LIGHT FRAME"})
+        write_fits(self.root / "dark.fits",
+                   {"OBJECT": "M42", "EXPTIME": 300.0, "IMAGETYP": "dark"})
+        write_fits(self.root / "flat.fits",
+                   {"OBJECT": "flat", "EXPTIME": 2.0, "IMAGETYP": "flat"})
+        write_fits(self.root / "bias.fits",
+                   {"OBJECT": "bias", "EXPTIME": 0.0, "IMAGETYP": "bias"})
+        result = tally_directory(self.root)
+        self.assertEqual(result.excluded_calibration, 3)
+        self.assertEqual(result.tallied_frames, 2)
+        self.assertEqual(result.total_seconds, 600.0)
+        self.assertTrue(result.imagetyp_seen)
+        self.assertEqual(result.untyped_tallied, 0)
+        report = format_tally_report(result)
+        self.assertIn(
+            "Excluded calibration frames (IMAGETYP flat, dark or bias): 3",
+            report)
+        self.assertNotIn("Note:", report)
+
+    def test_untyped_frames_tallied_and_noted_when_imagetyp_seen(self):
+        write_fits(self.root / "typed.fits",
+                   {"OBJECT": "M42", "EXPTIME": 100.0, "IMAGETYP": "object"})
+        write_fits(self.root / "dark.fits",
+                   {"OBJECT": "M42", "EXPTIME": 100.0, "IMAGETYP": "dark"})
+        write_fits(self.root / "untyped.fits",
+                   {"OBJECT": "M42", "EXPTIME": 100.0})
+        result = tally_directory(self.root)
+        self.assertEqual(result.excluded_calibration, 1)
+        self.assertEqual(result.tallied_frames, 2)
+        self.assertEqual(result.untyped_tallied, 1)
+        self.assertIn(
+            "Note: 1 tallied frame had no IMAGETYP and was counted as "
+            "light frames.",
+            format_tally_report(result))
+
+    def test_no_imagetyp_anywhere_tallies_everything(self):
+        write_fits(self.root / "a.fits", {"OBJECT": "M42", "EXPTIME": 60.0})
+        write_fits(self.root / "b.fits", {"OBJECT": "M42", "EXPTIME": 60.0})
+        result = tally_directory(self.root)
+        self.assertFalse(result.imagetyp_seen)
+        self.assertEqual(result.excluded_calibration, 0)
+        self.assertEqual(result.tallied_frames, 2)
+        self.assertIn(
+            "Note: no IMAGETYP headers found — every frame was tallied "
+            "as a light frame.",
+            format_tally_report(result))
+
+    def test_unreadable_file_named_not_fatal(self):
+        (self.root / "broken.fits").write_bytes(b"not FITS\n" * 50)
+        write_fits(self.root / "good.fits", {"OBJECT": "M42", "EXPTIME": 30.0})
+        result = tally_directory(self.root)
+        self.assertEqual(result.tallied_frames, 1)
+        self.assertEqual(len(result.unreadable), 1)
+        self.assertTrue(result.unreadable[0].startswith("broken.fits"))
+        self.assertIn("Unreadable files: broken.fits",
+                      format_tally_report(result))
+
+    def test_cli_tally_exit_codes(self):
+        from fitslog.cli import main
+
+        write_fits(self.root / "one.fits", {"OBJECT": "M42", "EXPTIME": 60.0})
+        self.assertEqual(main(["tally", str(self.root)]), 0)
+        self.assertEqual(main(["tally", str(self.root / "missing")]), 2)
+        empty = self.root / "empty"
+        empty.mkdir()
+        self.assertEqual(main(["tally", str(empty)]), 2)
 
 
 class TestAdversarial(TempTreeTestCase):

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fitslog"
-version = "0.2.0"
-description = "Turn a folder tree of telescope FITS files into one clean night-log CSV, with header keywords normalised across instruments, plus an audit of problem files and a check that calibration frames match the lights."
+version = "0.3.0"
+description = "Turn a folder tree of telescope FITS files into one clean night-log CSV, with header keywords normalised across instruments, plus an audit of problem files, a check that calibration frames match the lights, and an integration-time tally per target."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

@@ -44,6 +44,10 @@ __all__ = [
     "read_calibration_profile",
     "check_calibration_sets",
     "format_calibration_report",
+    "TargetTally",
+    "TallyResult",
+    "tally_directory",
+    "format_tally_report",
     "scan_directory",
     "write_log_csv",
     "write_audit_csv",
@@ -810,6 +814,201 @@ def format_calibration_report(lights, results, tolerance=None):
     if incomplete:
         summary += f", {incomplete} incomplete"
     lines.append(summary)
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Integration tally
+# ---------------------------------------------------------------------------
+
+#: Group label for frames whose header names no target.  Such frames are
+#: totalled under this label, never merged into a named target.
+NO_TARGET_LABEL = "(no target in header)"
+
+#: Filter subtotal label for frames with no filter keyword.  Used only
+#: when other frames for the same target do name a filter, so the
+#: subtotals still add up to the target total.
+NO_FILTER_LABEL = "(no filter)"
+
+# Image types (as normalised by ``classify_image_type``) that are
+# calibration frames, not lights, for tally purposes.
+_CALIBRATION_IMAGE_TYPES = ("flat", "dark", "bias")
+
+
+@dataclass
+class FilterTally:
+    """Exposure subtotal for one filter within one target."""
+
+    filter: str
+    frames: int = 0
+    seconds: float = 0.0
+
+
+@dataclass
+class TargetTally:
+    """Exposure total for one target, with per-filter subtotals."""
+
+    target: str
+    frames: int = 0
+    seconds: float = 0.0
+    filters: dict = field(default_factory=dict)
+
+    def _add(self, filter_name, seconds):
+        self.frames += 1
+        self.seconds += seconds
+        subtotal = self.filters.get(filter_name)
+        if subtotal is None:
+            subtotal = self.filters[filter_name] = FilterTally(
+                filter=filter_name
+            )
+        subtotal.frames += 1
+        subtotal.seconds += seconds
+
+
+@dataclass
+class TallyResult:
+    """One folder tree's integration tally."""
+
+    path: Path
+    file_count: int = 0
+    targets: list = field(default_factory=list)
+    tallied_frames: int = 0
+    total_seconds: float = 0.0
+    excluded_no_exptime: list = field(default_factory=list)
+    excluded_calibration: int = 0
+    unreadable: list = field(default_factory=list)
+    imagetyp_seen: bool = False
+    untyped_tallied: int = 0
+
+
+def _tally_one(path):
+    """The header facts the tally needs from one file.  Raises if unreadable."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with fits.open(path, memmap=False) as hdul:
+            _header, mapping = _choose_header(hdul)
+    return {
+        "target": _clean_str(_first(mapping, "object")),
+        "filter": _clean_str(_first(mapping, "filter")),
+        "exptime": _as_float(_first(mapping, "exptime")),
+        "image_type": classify_image_type(_first(mapping, "imagetyp")),
+        "imagetyp_present": _first(mapping, "imagetyp") is not None,
+    }
+
+
+def tally_directory(root):
+    """Sum exposure time per target over every FITS file under *root*.
+
+    Frames whose IMAGETYP marks them as calibration (flat, dark or bias)
+    are excluded and counted.  Frames with no usable exposure time
+    (missing, not a number, or negative) are excluded and named.
+    Unreadable files are named.  Nothing is dropped silently.
+    """
+    root = Path(root)
+    result = TallyResult(path=root)
+    groups = {}
+    for path in find_fits_files(root):
+        result.file_count += 1
+        display = os.path.relpath(path, root)
+        try:
+            facts = _tally_one(path)
+        except Exception as exc:  # corrupt / unreadable: name it, never crash
+            result.unreadable.append(
+                f"{display}: {type(exc).__name__}: {exc}"[:200]
+            )
+            continue
+        if facts["imagetyp_present"]:
+            result.imagetyp_seen = True
+        if facts["image_type"] in _CALIBRATION_IMAGE_TYPES:
+            result.excluded_calibration += 1
+            continue
+        exptime = facts["exptime"]
+        if exptime is None or exptime < 0:
+            result.excluded_no_exptime.append(display)
+            continue
+        group = groups.get(facts["target"])
+        if group is None:
+            group = groups[facts["target"]] = TargetTally(
+                target=facts["target"]
+            )
+        group._add(facts["filter"], exptime)
+        result.tallied_frames += 1
+        result.total_seconds += exptime
+        if not facts["imagetyp_present"]:
+            result.untyped_tallied += 1
+    result.targets = sorted(
+        groups.values(), key=lambda group: (-group.seconds, group.target)
+    )
+    return result
+
+
+def _format_exposure_total(seconds):
+    return f"{seconds / 3600.0:.2f} h ({_fmt_number(seconds)} s)"
+
+
+def _frame_word(count):
+    return "frame" if count == 1 else "frames"
+
+
+def format_tally_report(result):
+    """Plain-text integration tally, in fitslog's summary style."""
+    lines = [
+        "Integration tally",
+        f"Folder: {result.path} "
+        f"({result.file_count} file{'s' if result.file_count != 1 else ''})",
+        "",
+    ]
+    for group in result.targets:
+        name = group.target or NO_TARGET_LABEL
+        lines.append(
+            f"{name}: {group.frames} {_frame_word(group.frames)}, "
+            f"{_format_exposure_total(group.seconds)}"
+        )
+        if any(subtotal.filter for subtotal in group.filters.values()):
+            subtotals = sorted(
+                group.filters.values(),
+                key=lambda subtotal: (-subtotal.seconds, subtotal.filter),
+            )
+            for subtotal in subtotals:
+                label = subtotal.filter or NO_FILTER_LABEL
+                lines.append(
+                    f"  {label}: {subtotal.frames} "
+                    f"{_frame_word(subtotal.frames)}, "
+                    f"{_format_exposure_total(subtotal.seconds)}"
+                )
+    if result.targets:
+        lines.append("")
+    lines.append(
+        f"Grand total: {result.tallied_frames} "
+        f"{_frame_word(result.tallied_frames)}, "
+        f"{_format_exposure_total(result.total_seconds)}"
+    )
+    if result.excluded_no_exptime:
+        lines.append(
+            f"Excluded (no usable exposure time): "
+            f"{len(result.excluded_no_exptime)} "
+            f"{_frame_word(len(result.excluded_no_exptime))}: "
+            + ", ".join(result.excluded_no_exptime)
+        )
+    if result.excluded_calibration:
+        lines.append(
+            "Excluded calibration frames (IMAGETYP flat, dark or bias): "
+            f"{result.excluded_calibration}"
+        )
+    if result.unreadable:
+        lines.append("Unreadable files: " + "; ".join(result.unreadable))
+    if not result.imagetyp_seen:
+        lines.append(
+            "Note: no IMAGETYP headers found — every frame was tallied "
+            "as a light frame."
+        )
+    elif result.untyped_tallied:
+        verb = "was" if result.untyped_tallied == 1 else "were"
+        lines.append(
+            f"Note: {result.untyped_tallied} tallied "
+            f"{_frame_word(result.untyped_tallied)} had no IMAGETYP and "
+            f"{verb} counted as light frames."
+        )
     return "\n".join(lines)
 
 
