@@ -26,8 +26,10 @@ bookkeeping observers otherwise keep by hand.
 ## Install
 
 ```bash
-pip install git+https://github.com/RakTikoo/fitslog
+pip install fitslog
 ```
+
+From source: `pip install git+https://github.com/RakTikoo/fitslog`
 
 This provides the `fitslog` command.
 

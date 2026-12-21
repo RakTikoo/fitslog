@@ -14,8 +14,10 @@ Free and open source (MIT). No account, no uploads, everything runs on your mach
 ## Install
 
 ```console
-$ pip install git+https://github.com/RakTikoo/fitslog
+$ pip install fitslog
 ```
+
+From source: `pip install git+https://github.com/RakTikoo/fitslog`
 
 Requires Python 3.10+ and Astropy.
 
