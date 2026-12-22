@@ -3,7 +3,7 @@
 Usage:
     fitslog scan /data/night1 --out nightlog.csv [--audit audit.csv]
     fitslog match /data/lights --dark /data/darks --flat /data/flats
-    fitslog tally /data/night1
+    fitslog tally /data/night1 [--out tally.csv]
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from .core import (
     tally_directory,
     write_audit_csv,
     write_log_csv,
+    write_tally_csv,
 )
 
 
@@ -101,6 +102,10 @@ def build_parser():
         ),
     )
     tally.add_argument("path", help="Root folder to tally (recursed).")
+    tally.add_argument(
+        "--out", metavar="CSV",
+        help="Also write per-filter subtotals and target totals to this CSV.",
+    )
     return parser
 
 
@@ -169,7 +174,14 @@ def main(argv=None):
                 file=sys.stderr,
             )
             return 2
-        print(format_tally_report(tally_directory(root)))
+        result = tally_directory(root)
+        print(format_tally_report(result))
+        if args.out is not None:
+            try:
+                write_tally_csv(result, args.out)
+            except OSError as exc:
+                print(f"fitslog: cannot write output: {exc}", file=sys.stderr)
+                return 2
         return 0
 
     if args.command == "scan":
