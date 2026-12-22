@@ -950,6 +950,28 @@ def _frame_word(count):
     return "frame" if count == 1 else "frames"
 
 
+def _sorted_filters(group):
+    return sorted(
+        group.filters.values(),
+        key=lambda subtotal: (-subtotal.seconds, subtotal.filter),
+    )
+
+
+def write_tally_csv(result, out_path):
+    """Write filter subtotals followed by a total with a blank filter per target."""
+    with open(out_path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["target", "filter", "frames", "exposure_s"])
+        for group in result.targets:
+            name = group.target or NO_TARGET_LABEL
+            for subtotal in _sorted_filters(group):
+                writer.writerow([
+                    name, subtotal.filter or NO_FILTER_LABEL,
+                    subtotal.frames, _fmt_number(subtotal.seconds),
+                ])
+            writer.writerow([name, "", group.frames, _fmt_number(group.seconds)])
+
+
 def format_tally_report(result):
     """Plain-text integration tally, in fitslog's summary style."""
     lines = [
@@ -965,11 +987,7 @@ def format_tally_report(result):
             f"{_format_exposure_total(group.seconds)}"
         )
         if any(subtotal.filter for subtotal in group.filters.values()):
-            subtotals = sorted(
-                group.filters.values(),
-                key=lambda subtotal: (-subtotal.seconds, subtotal.filter),
-            )
-            for subtotal in subtotals:
+            for subtotal in _sorted_filters(group):
                 label = subtotal.filter or NO_FILTER_LABEL
                 lines.append(
                     f"  {label}: {subtotal.frames} "

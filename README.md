@@ -168,6 +168,7 @@ does not exist).
 
 ```console
 $ fitslog tally /data/night1
+$ fitslog tally /data/night1 --out tally.csv
 ```
 
 The tally recurses the folder and sums the exposure time of the light
@@ -191,6 +192,12 @@ Excluded (no usable exposure time): 1 frame: m42_short.fits
 Excluded calibration frames (IMAGETYP flat, dark or bias): 2
 ```
 
+With `--out tally.csv`, the same report prints and fitslog also writes
+a CSV with columns `target,filter,frames,exposure_s`. Each target has
+one row per filter followed by a total row with an empty filter.
+Frames without a filter appear under `(no filter)`, even if none of
+the target's frames name a filter. Without `--out`, no file is written.
+
 The rules are deliberately plain, and nothing is dropped silently:
 
 - Frames are grouped by the target name exactly as written; frames
@@ -208,8 +215,8 @@ The rules are deliberately plain, and nothing is dropped silently:
   negative) are excluded from the sums and named in the report.
   Unreadable files are named too.
 - Exit code `0` means the tally completed (exclusions are reported,
-  not failures); `2` means it could not run (for example, the folder
-  does not exist or holds no FITS files).
+  not failures). Exit code `2` means the folder does not exist, holds
+  no FITS files, or the requested CSV could not be written.
 
 ### Which header is used
 
@@ -265,7 +272,7 @@ Missing a spelling your instrument uses? It's a one-line addition to `ALIASES` �
 $ python3 run_tests.py
 ```
 
-47 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and no-WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, integration-tally tests for per-target and per-filter totals, missing targets, unusable exposure times and calibration frames mixed into the tree (with and without `IMAGETYP`), and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
+51 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and no-WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, integration-tally tests for CSV output, per-target and per-filter totals, missing targets, unusable exposure times and calibration frames mixed into the tree (with and without `IMAGETYP`), and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
 
 ## Honest limits
 

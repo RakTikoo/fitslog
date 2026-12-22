@@ -2,9 +2,12 @@
 astropy in temporary directories -- no real data needed."""
 
 import csv
+import io
+import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import numpy as np
@@ -503,11 +506,11 @@ class TestIntegrationTally(TempTreeTestCase):
         self.assertEqual(result.total_seconds, 120.0)
         self.assertEqual(
             sorted(result.excluded_no_exptime),
-            ["badexp.fits", "negexp.fits", "sub/noexp.fits"],
+            ["badexp.fits", "negexp.fits", str(Path("sub") / "noexp.fits")],
         )
         report = format_tally_report(result)
         self.assertIn("Excluded (no usable exposure time): 3 frames", report)
-        self.assertIn("sub/noexp.fits", report)
+        self.assertIn(str(Path("sub") / "noexp.fits"), report)
 
     def test_calibration_frames_excluded_when_imagetyp_present(self):
         write_fits(self.root / "light1.fits",
@@ -569,6 +572,82 @@ class TestIntegrationTally(TempTreeTestCase):
         self.assertTrue(result.unreadable[0].startswith("broken.fits"))
         self.assertIn("Unreadable files: broken.fits",
                       format_tally_report(result))
+
+    def test_cli_tally_csv(self):
+        from fitslog.cli import main
+
+        for target, band, count, seconds in [
+            ("M42", "Ha", 3, 300), ("M42", "R", 2, 60), ("NGC 7000", "Ha", 1, 600),
+        ]:
+            for i in range(count):
+                write_fits(self.root / f"{target}_{band}_{i}.fits", {
+                    "OBJECT": target, "FILTER": band, "EXPTIME": seconds,
+                    "IMAGETYP": "Light",
+                })
+        for kind in ("Dark", "Flat", "Bias"):
+            write_fits(self.root / f"{kind}.fits", {
+                "OBJECT": "M42", "IMAGETYP": kind, "EXPTIME": 60,
+            })
+        write_fits(self.root / "missing.fits", {"OBJECT": "M42"})
+        (self.root / "broken.fits").write_bytes(b"not FITS")
+
+        out = self.root / "tally.csv"
+        expected = format_tally_report(tally_directory(self.root))
+        with redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(main(["tally", str(self.root), "--out", str(out)]), 0)
+        self.assertEqual(stdout.getvalue(), expected + "\n")
+        self.assertEqual(out.read_text(encoding="utf-8").splitlines(), [
+            "target,filter,frames,exposure_s",
+            "M42,Ha,3,900",
+            "M42,R,2,120",
+            "M42,,5,1020",
+            "NGC 7000,Ha,1,600",
+            "NGC 7000,,1,600",
+        ])
+
+    def test_tally_csv_missing_filters(self):
+        from fitslog.core import write_tally_csv
+
+        base = {"OBJECT": "M42, Orion", "EXPTIME": 2.5}
+        write_fits(self.root / "ha.fits", {**base, "FILTER": "Ha"})
+        write_fits(self.root / "clear.fits", {**base, "EXPTIME": 1})
+        write_fits(self.root / "unknown.fits", {"EXPTIME": 2})
+        out = self.root / "tally.csv"
+        write_tally_csv(tally_directory(self.root), out)
+        with out.open(newline="", encoding="utf-8") as fh:
+            self.assertEqual(list(csv.reader(fh))[1:], [
+                ["M42, Orion", "Ha", "1", "2.5"],
+                ["M42, Orion", "(no filter)", "1", "1"],
+                ["M42, Orion", "", "2", "3.5"],
+                ["(no target in header)", "(no filter)", "1", "2"],
+                ["(no target in header)", "", "1", "2"],
+            ])
+
+    def test_cli_tally_no_output_file_by_default(self):
+        from fitslog.cli import main
+
+        write_fits(self.root / "light.fits", {"EXPTIME": 30})
+        expected = format_tally_report(tally_directory(self.root))
+        previous = Path.cwd()
+        try:
+            os.chdir(self.root)
+            with redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(main(["tally", str(self.root)]), 0)
+            self.assertEqual(os.listdir(), ["light.fits"])
+        finally:
+            os.chdir(previous)
+        self.assertEqual(stdout.getvalue(), expected + "\n")
+
+    def test_cli_tally_unwritable_csv(self):
+        from fitslog.cli import main
+
+        write_fits(self.root / "light.fits", {"EXPTIME": 30})
+        args = ["tally", str(self.root), "--out", str(self.root)]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(main(args), 2)
+        self.assertIn("Integration tally", stdout.getvalue())
+        self.assertIn("cannot write output", stderr.getvalue())
 
     def test_cli_tally_exit_codes(self):
         from fitslog.cli import main
