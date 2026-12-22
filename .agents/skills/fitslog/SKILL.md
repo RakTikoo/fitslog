@@ -60,9 +60,13 @@ To add up integration time per target:
 
 ```bash
 fitslog tally /data/night1
+fitslog tally /data/night1 --out tally.csv
 ```
 
-The folder is recursed; there are no options.
+The command searches subfolders and prints the report. Optionally add
+`--out tally.csv` to also write `target,filter,frames,exposure_s`.
+Each target's filter subtotals precede its total row, which has a blank
+filter. A missing filter is labelled `(no filter)`.
 
 ## Reading the results
 
@@ -97,7 +101,7 @@ usable exposure time (missing, not a number, or negative) are excluded
 and named; unreadable files are named. If no file carries an
 `IMAGETYP`, everything is tallied as lights and the report says so.
 For `tally`, exit code `0` means the tally completed (exclusions are
-reported, not failures) and `2` means it could not run.
+reported, not failures) and `2` means it could not run or write the CSV.
 
 For `scan`, exit code `0` means the scan completed — it does **not**
 mean the files were clean. The verdict is in the printed summary (`Files scanned`,
