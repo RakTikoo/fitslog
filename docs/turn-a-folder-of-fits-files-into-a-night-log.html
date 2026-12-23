@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to turn a folder of FITS files into a night log — fitslog by RakTikoo</title>
+<meta name="description" content="How to build a night-log CSV from a folder tree of FITS files with fitslog by RakTikoo: scan with normalised header columns and an audit, check calibration frames against the lights with match, and add up integration time per target with tally and tally --out CSV. Worked examples with real output.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+</head>
+<body>
+
+<h1>How to turn a folder of FITS files into a night log</h1>
+
+<p>Every instrument spells the same keywords differently, so a
+hand-built night log has to be re-learned for every folder. This
+page is the procedure with
+<a href="https://github.com/RakTikoo/fitslog">fitslog by
+RakTikoo</a> as the worked example: scan a folder tree into one
+CSV with the same columns for every file, read the audit of the
+problem files, then use the two other modes — checking calibration
+frames against the lights, and tallying integration time per
+target.</p>
+
+<h2>1. Install fitslog</h2>
+
+<pre><code>pip install fitslog</code></pre>
+
+<p>(Python 3.10+, Astropy, runs on your machine. From source:
+<code>pip install git+https://github.com/RakTikoo/fitslog</code>.)</p>
+
+<h2>2. Scan the folder</h2>
+
+<p>The sample tree in the README is synthetic — regenerate it any
+time with <code>python3 examples/generate_sample_tree.py
+demo_data</code>. It mixes three instruments' keyword spellings and
+includes a corrupt file, a duplicated keyword, and files with
+missing fields on purpose:</p>
+
+<pre><code>$ fitslog scan demo_data --out nightlog.csv --audit audit.csv
+Files scanned: 7
+Rows written: 7
+Flagged files: 5
+Top flags:
+  no_wcs: 2
+  unreadable: 1
+  duplicate_keyword: 1
+  missing_object: 1
+  missing_date: 1
+Night log: nightlog.csv
+Audit: audit.csv
+
+Flagged files:
+  night1/flat_r.fits: no_wcs
+  raw/bias_001.fits: no_wcs
+  raw/broken.fits: unreadable
+  raw/dup.fits: duplicate_keyword
+  raw/mystery.fits: missing_object, missing_date</code></pre>
+
+<p><code>nightlog.csv</code> — note how
+<code>EXPTIME</code>/<code>EXPOSURE</code>/<code>EXPT</code> and
+<code>OBJECT</code>/<code>TARGET</code>/<code>OBJNAME</code> all
+land in the same columns, and the sexagesimal RA/Dec in
+<code>bias_001.fits</code> came out as degrees:</p>
+
+<pre><code>file,folder,date_obs,object,filter,exptime_s,instrument,telescope,ra_deg,dec_deg,airmass,observer,image_type
+flat_r.fits,night1,2026-01-01T21:00:00,flat,R,5,CamA,ScopeA,,,,,flat
+m42_ha.fits,night1,2026-01-01T22:05:00,M42,Ha,300,CamA,ScopeA,83.8221,-5.3911,1.19,Jo,science
+m42_r.fits,night1,2026-01-01T22:00:00,M42,R,30,CamA,ScopeA,83.8221,-5.3911,1.21,Jo,science
+bias_001.fits,raw,2026-01-01T20:00:00,bias,none,0,CamB,ScopeA,83.8221,-5.3911,,Jo,bias
+broken.fits,raw,,,,,,,,,,,
+dup.fits,raw,2026-01-01T23:00:00,M42,,45,,,,,,,
+mystery.fits,raw,,,V,60,CamB,ScopeA,,,,,science</code></pre>
+
+<p><code>audit.csv</code> has one row per flag (a file can have
+several), with a detail column — the duplicated keyword's name, or
+the read error for a corrupt file. A corrupt file never stops the
+scan: it appears as a mostly-empty row and is explained in the
+audit. <code>--audit</code> is optional; the summary and the
+flagged-file list are always printed either way.</p>
+
+<h2>3. Check calibration frames against the lights</h2>
+
+<pre><code>$ fitslog match /data/lights --dark /data/darks --flat /data/flats --bias /data/bias</code></pre>
+
+<p>Each calibration option may be repeated for split folders.
+Every folder is recursed. The report names the light value and
+the calibration value for each field:</p>
+
+<pre><code>Calibration match report
+Lights: /data/lights (12 files)
+Temperature tolerance: ±1 °C
+
+DARKS /data/darks (12 files): MISMATCH
+  Gain: MATCH — lights 100; darks 100
+  Offset: MISMATCH — lights 10; darks 25
+  Temperature: MATCH — lights -10 °C; darks -10.4 °C (within ±1 °C)
+  Binning: MATCH — lights 1x1; darks 1x1
+  Dimensions: MATCH — lights 4096x4096; darks 4096x4096
+  Exposure: MATCH — lights 300 s; darks 300 s
+
+Summary: 1 calibration set checked: 0 match, 1 mismatch</code></pre>
+
+<p>What is compared depends on the kind of frame: darks on gain,
+offset, exposure, temperature, binning and dimensions; flats on
+the same fields except exposure, plus every flat's filter must be
+one of the light filters; bias frames must also have 0-second
+exposure. A missing or non-numeric field is reported as missing —
+never silently passed. Exit code <code>0</code> means every
+supplied set matched; <code>1</code> means the check completed
+with a mismatch or an incomplete set; <code>2</code> means the
+check itself could not run. The temperature tolerance defaults to
+±1 °C and changes with <code>--temperature-tolerance</code>.</p>
+
+<h2>4. Add up integration time per target</h2>
+
+<pre><code>$ fitslog tally /data/night1
+$ fitslog tally /data/night1 --out tally.csv</code></pre>
+
+<pre><code>Integration tally
+Folder: /data/night1 (9 files)
+
+M42: 5 frames, 0.28 h (1020 s)
+  Ha: 3 frames, 0.25 h (900 s)
+  R: 2 frames, 0.03 h (120 s)
+NGC 7000: 1 frame, 0.17 h (600 s)
+  Ha: 1 frame, 0.17 h (600 s)
+
+Grand total: 6 frames, 0.45 h (1620 s)
+Excluded (no usable exposure time): 1 frame: m42_short.fits
+Excluded calibration frames (IMAGETYP flat, dark or bias): 2</code></pre>
+
+<p>With <code>--out tally.csv</code>, the same report prints and
+fitslog also writes a CSV with columns
+<code>target,filter,frames,exposure_s</code>. Each target has one
+row per filter followed by a total row with an empty filter.
+Frames without a filter appear under <code>(no filter)</code>.
+Without <code>--out</code>, no file is written. Frames with no
+usable exposure time are excluded from the sums and named in the
+report; frames whose <code>IMAGETYP</code> marks them as flat,
+dark or bias are excluded and counted.</p>
+
+<h2>Honest limits</h2>
+
+<p>fitslog reads headers only, so it cannot tell you a frame is
+clouded out or out of focus. Calibration matching is header-truth
+only, and the tally sums what the headers claim — it is
+bookkeeping, not quality culling. The full limits list is on the
+<a href="index.html">index page</a> and in the
+<a href="https://github.com/RakTikoo/fitslog">repository</a>; the
+test numbers behind this page are on the
+<a href="numbers.html">measured results</a> page.</p>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/fitslog">fitslog by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How do I turn a folder of FITS files into one night-log CSV when every instrument spells the headers differently? — fitslog by RakTikoo</title>
+<meta name="description" content="Every instrument spells the same FITS header keywords differently. fitslog turns a folder tree of FITS files into one clean night-log CSV with normalised columns, audits the problem files, checks calibration frames against the lights, and tallies integration time per target.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "fitslog by RakTikoo",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, macOS, Linux",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "sameAs": "https://github.com/RakTikoo/fitslog"
+}
+</script>
+</head>
+<body>
+
+<h1>How do I turn a folder of FITS files into one night-log CSV when every instrument spells the headers differently?</h1>
+
+<p><strong>Every observatory, instrument, and capture program spells
+the same header keywords differently: exposure time is
+<code>EXPTIME</code> here, <code>EXPOSURE</code> there,
+<code>EXPT</code> somewhere else; the target is <code>OBJECT</code>,
+<code>TARGET</code>, or <code>OBJNAME</code>.</strong> Building a
+night log by hand means re-learning those spellings for every
+folder.</p>
+
+<p><a href="https://github.com/RakTikoo/fitslog">fitslog</a> knows
+the spellings, reads <strong>headers only</strong> (image data is
+never loaded), recurses the whole tree, and writes one spreadsheet
+with the same columns for every file — and flags the files that
+would have silently corrupted your log: corrupt files, missing
+fields, duplicated keywords, headers with no WCS. A second mode
+checks whether darks, flats, flat-darks and bias frames really
+match the lights they will calibrate. A third adds up integration
+time per target.</p>
+
+<h2>What it does</h2>
+
+<table>
+  <tr><th>Mode</th><th>Command</th><th>Output</th></tr>
+  <tr><td>Night log</td><td><code>fitslog scan</code></td><td>One CSV row per file with normalised columns, plus an optional audit CSV with one row per flag.</td></tr>
+  <tr><td>Calibration check</td><td><code>fitslog match</code></td><td>A report naming the light value and the calibration value for each field; a set is <code>MATCH</code> only when there are no issues.</td></tr>
+  <tr><td>Integration tally</td><td><code>fitslog tally</code></td><td>Exposure time summed per target with a per-filter breakdown and a grand total; with <code>--out</code>, also a CSV.</td></tr>
+</table>
+
+<h2>Install</h2>
+
+<pre><code>pip install fitslog</code></pre>
+
+<p>Requires Python 3.10+ and Astropy. No account, no uploads,
+everything runs on your machine. Other routes — from source, a
+release wheel, pipx, uv, Homebrew, Scoop — are in the
+<a href="https://github.com/RakTikoo/fitslog">repository</a>.</p>
+
+<h2>Guides</h2>
+
+<ul>
+  <li><a href="turn-a-folder-of-fits-files-into-a-night-log.html">How to turn a folder of FITS files into a night log</a> — the scan demo on the synthetic sample tree, the calibration-match report, and the integration tally, including <code>tally --out</code> CSV, with the real output.</li>
+  <li><a href="numbers.html">Measured results</a> — the test count and the version, taken from the repository README.</li>
+</ul>
+
+<h2>What this is not</h2>
+
+<p>Stated plainly, fitslog does <strong>not</strong>:</p>
+
+<ul>
+  <li><strong>Look at image data.</strong> Headers only: it cannot tell you a frame is clouded out or out of focus — only that its header is complete or not. A file whose data section is corrupt but whose header is intact will scan cleanly.</li>
+  <li><strong>Normalise date formats.</strong> <code>date_obs</code> is copied as written, beyond choosing between the two spellings; two instruments can still write different date formats.</li>
+  <li><strong>Cover every spelling that ever existed.</strong> The alias table covers common spellings; a missing spelling shows up as empty columns, made visible by the audit's missing-field flags rather than silent.</li>
+  <li><strong>Judge calibration image data, or count your frames.</strong> Matching is header-truth only: it cannot detect a wrong value written consistently into every header, and it does not decide whether you have <em>enough</em> darks, flats or bias frames.</li>
+  <li><strong>Judge whether a tallied frame is usable.</strong> The tally sums what the headers claim — a clouded-out sub counts its full exposure time. It is bookkeeping, not quality culling.</li>
+  <li><strong>Log multi-extension mosaics per extension.</strong> One row per file, from one header.</li>
+</ul>
+
+<p>The full limits list is in the
+<a href="https://github.com/RakTikoo/fitslog">repository README</a>.</p>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/fitslog">fitslog by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>
