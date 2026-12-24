@@ -1068,7 +1068,8 @@ def _scan_one(path, root):
 
     exptime = _as_float(_first(mapping, "exptime"))
     row["exptime_s"] = _fmt_number(exptime)
-    row["airmass"] = _fmt_number(_as_float(_first(mapping, "airmass")))
+    airmass = _as_float(_first(mapping, "airmass"))
+    row["airmass"] = _fmt_number(airmass)
 
     # An unparseable coordinate must not leak raw text into the numeric
     # ra_deg/dec_deg columns (that silently corrupts a sorted log); the
@@ -1102,6 +1103,8 @@ def _scan_one(path, root):
         flag(FLAG_MISSING_EXPTIME)
     elif exptime < 0:
         flag(FLAG_IMPOSSIBLE_VALUE, f"EXPTIME: {exptime} seconds below zero")
+    if airmass is not None and airmass <= 0:
+        flag(FLAG_IMPOSSIBLE_VALUE, f"AIRMASS: {airmass} must be greater than zero")
     if duplicates:
         flag(FLAG_DUPLICATE_KEYWORD, ", ".join(duplicates))
     if not _has_wcs(mapping):

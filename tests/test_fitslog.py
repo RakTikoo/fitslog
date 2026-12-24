@@ -87,6 +87,25 @@ class TestValueRanges(TempTreeTestCase):
                 self.assertEqual(float(row["dec_deg"]), dec)
                 self.assertEqual(float(row["exptime_s"]), -0.5)
 
+    def test_non_positive_airmass_is_impossible_and_kept_in_the_log(self):
+        for airmass in (0, -1.5):
+            with self.subTest(airmass=airmass):
+                write_fits(self.root / "airmass.fits", {"AIRMASS": airmass})
+                rows, audits = scan_directory(self.root)
+                details = [a["detail"] for a in audits if a["flag"] == "impossible_value"]
+                self.assertTrue(any(detail.startswith("AIRMASS:") for detail in details))
+                self.assertEqual(float(row_for(rows, "airmass.fits")["airmass"]), airmass)
+                (self.root / "airmass.fits").unlink()
+
+    def test_positive_or_missing_airmass_is_not_impossible(self):
+        for header in ({"AIRMASS": 1.25}, {}):
+            with self.subTest(header=header):
+                write_fits(self.root / "airmass.fits", header)
+                _, audits = scan_directory(self.root)
+                details = [a["detail"] for a in audits if a["flag"] == "impossible_value"]
+                self.assertFalse(any(detail.startswith("AIRMASS:") for detail in details))
+                (self.root / "airmass.fits").unlink()
+
 
 class TestAliasNormalisation(TempTreeTestCase):
     """(1) Three files, three keyword spellings, identical columns."""
