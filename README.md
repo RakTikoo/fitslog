@@ -115,6 +115,7 @@ $ fitslog scan /data/night1 --out nightlog.csv [--audit audit.csv]
 ```
 
 - Recurses all subfolders. Files ending in `.fits`, `.fit`, or `.fts` (any case) are scanned, in sorted order — including the common compressed forms `.fits.gz` / `.fit.gz` / `.fts.gz` (also `.bz2`, `.xz`, and fpack `.fits.fz`), which Astropy reads transparently.
+- If a subfolder cannot be read, the rest of the tree is still scanned and that subfolder is named in the printed summary (and, with `--audit`, in the audit file as an `unreadable_folder` row), so a partial log is never presented as a complete one.
 - One row per file in the night log — including corrupt files, which appear as a mostly-empty row and are explained in the audit. A corrupt file never stops the scan.
 - `folder` is the file's directory relative to the folder you scanned (empty for files at the top level).
 - `--audit` is optional; the summary and the flagged-file list are always printed either way.
@@ -237,6 +238,7 @@ Calibration matching follows the same idea, using the first header that carries 
 | Flag | Meaning |
 |---|---|
 | `unreadable` | The file could not be opened as FITS at all. The error is in the audit's detail column. |
+| `unreadable_folder` | A subfolder could not be read during the scan, so files inside it are missing from the log. The folder is named in the `folder` column and the error in the detail column. |
 | `missing_object` | No object/target keyword found. |
 | `missing_date` | No `DATE-OBS`/`DATE_OBS` found. |
 | `missing_exptime` | No exposure-time keyword found (or it wasn't a number). |
@@ -280,6 +282,7 @@ $ python3 run_tests.py
 - Range checks cover exposure time (zero or above), airmass (strictly greater than zero), RA (0 to 360 degrees) and Dec (-90 to 90 degrees). RA and Dec endpoints are inclusive, as is zero exposure. The audit never clamps or wraps a value, and retains flagged values in the log.
 - `date_obs` is not normalised beyond choosing between the two spellings; two instruments can still write different date *formats*.
 - One row per file, from one header (see "Which header is used" above). Multi-extension mosaics logged per-extension are out of scope.
+- A subfolder that cannot be read is reported as `unreadable_folder` rather than silently skipped, but the files inside it are not logged — their headers cannot be recovered. Such a scan is a useful partial log, not a complete night.
 - The alias table covers common spellings, not every observatory that ever existed. If your instrument's spelling is missing, the file shows up with empty columns — the audit's missing-field flags make that visible rather than silent.
 - The WCS audit flags zero axis scales and exactly singular 2×2 CD or PC matrices. It does not check larger matrices, near-singular transforms or sky accuracy.
 - Calibration matching is header-truth only. It can find disagreement between sets, but it cannot detect a wrong value that was written consistently into every header, and it does not judge the image data itself.
