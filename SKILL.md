@@ -107,7 +107,11 @@ For `scan`, exit code `0` means the scan completed — it does **not**
 mean the files were clean. The verdict is in the printed summary (`Files scanned`,
 `Rows written`, `Flagged files`, top flags, then the flagged-file list)
 and in the audit CSV, which has one row per flag with a `detail` column.
-The flags are: `unreadable` (not openable as FITS at all), `missing_object`,
+The flags are: `unreadable` (not openable as FITS at all), `unreadable_folder`
+(a subfolder could not be read during the scan, so files inside it are
+missing from the log; the folder is named in the printed summary and, with
+`--audit`, as an audit row with the folder in the `folder` column and the
+error in the detail column), `missing_object`,
 `missing_date`, `missing_exptime`, `duplicate_keyword` (detail names the
 keyword; the first value is the one logged), `no_wcs`,
 `invalid_wcs` (zero axis scale or singular 2×2 CD or PC matrix),
