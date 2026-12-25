@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from .core import (
+    FLAG_UNREADABLE_FOLDER,
     TEMPERATURE_TOLERANCE_C,
     check_calibration_sets,
     find_fits_files,
@@ -190,11 +191,20 @@ def main(argv=None):
             print(f"fitslog: not a directory: {root}", file=sys.stderr)
             return 2
 
-        rows, audits = scan_directory(root)
+        rows, audits, unreadable_folders = scan_directory(root)
+        folder_audits = [
+            {
+                "file": "",
+                "folder": item["folder"],
+                "flag": FLAG_UNREADABLE_FOLDER,
+                "detail": item["detail"],
+            }
+            for item in unreadable_folders
+        ]
         try:
             write_log_csv(rows, args.out)
             if args.audit:
-                write_audit_csv(audits, args.audit)
+                write_audit_csv(audits + folder_audits, args.audit)
         except OSError as exc:
             print(f"fitslog: cannot write output: {exc}", file=sys.stderr)
             return 2
@@ -204,6 +214,11 @@ def main(argv=None):
         print(f"Night log: {args.out}")
         if args.audit:
             print(f"Audit: {args.audit}")
+        if unreadable_folders:
+            print("\nUnreadable folders:")
+            for item in unreadable_folders:
+                label = item["folder"] or "."
+                print(f"  {label}: {item['detail']}")
         if audits:
             print("\nFlagged files:")
             by_file = {}

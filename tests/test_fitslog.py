@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from astropy.io import fits
@@ -72,14 +73,14 @@ class TestValueRanges(TempTreeTestCase):
         for ra, dec, exposure in [(0, -90, 0), (360, 90, 10), (12, 45, 1)]:
             with self.subTest(ra=ra, dec=dec, exposure=exposure):
                 write_fits(self.root / "ok.fits", {"RA": ra, "DEC": dec, "EXPTIME": exposure})
-                _, audits = scan_directory(self.root)
+                _, audits, _unreadable = scan_directory(self.root)
                 self.assertNotIn("impossible_value", flags_for(audits, "ok.fits"))
 
     def test_each_invalid_field_is_named_and_kept_in_the_log(self):
         for ra, dec in [(-0.001, 90.001), (360.001, -90.001)]:
             with self.subTest(ra=ra, dec=dec):
                 write_fits(self.root / "bad.fits", {"OBJRA": ra, "OBJDEC": dec, "EXPOSURE": -0.5})
-                rows, audits = scan_directory(self.root)
+                rows, audits, _unreadable = scan_directory(self.root)
                 details = [a["detail"] for a in audits if a["flag"] == "impossible_value"]
                 self.assertCountEqual([d.split(":")[0] for d in details], ["RA", "DEC", "EXPTIME"])
                 row = row_for(rows, "bad.fits")
@@ -91,7 +92,7 @@ class TestValueRanges(TempTreeTestCase):
         for airmass in (0, -1.5):
             with self.subTest(airmass=airmass):
                 write_fits(self.root / "airmass.fits", {"AIRMASS": airmass})
-                rows, audits = scan_directory(self.root)
+                rows, audits, _unreadable = scan_directory(self.root)
                 details = [a["detail"] for a in audits if a["flag"] == "impossible_value"]
                 self.assertTrue(any(detail.startswith("AIRMASS:") for detail in details))
                 self.assertEqual(float(row_for(rows, "airmass.fits")["airmass"]), airmass)
@@ -101,7 +102,7 @@ class TestValueRanges(TempTreeTestCase):
         for header in ({"AIRMASS": 1.25}, {}):
             with self.subTest(header=header):
                 write_fits(self.root / "airmass.fits", header)
-                _, audits = scan_directory(self.root)
+                _, audits, _unreadable = scan_directory(self.root)
                 details = [a["detail"] for a in audits if a["flag"] == "impossible_value"]
                 self.assertFalse(any(detail.startswith("AIRMASS:") for detail in details))
                 (self.root / "airmass.fits").unlink()
@@ -134,7 +135,7 @@ class TestAliasNormalisation(TempTreeTestCase):
             "RA": "05:35:17.304", "DEC": "-05:23:27.96", "OBSERV": "Jo",
         })
 
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertEqual(len(rows), 3)
         self.assertEqual(audits, [])
 
@@ -165,7 +166,7 @@ class TestCorruptFile(TempTreeTestCase):
             "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
             "EXPTIME": 10.0, **CD_WCS,
         })
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertEqual(len(rows), 2)
         self.assertIn(FLAG_UNREADABLE, flags_for(audits, "broken.fits"))
         detail = [a["detail"] for a in audits if a["file"] == "broken.fits"][0]
@@ -188,7 +189,7 @@ class TestDuplicateKeyword(TempTreeTestCase):
             header=header, data=np.zeros((4, 4), dtype=np.uint8)
         ).writeto(self.root / "dup.fits", overwrite=True)
 
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertIn(FLAG_DUPLICATE_KEYWORD, flags_for(audits, "dup.fits"))
         detail = [
             a["detail"] for a in audits
@@ -211,7 +212,7 @@ class TestWCSFlag(TempTreeTestCase):
             "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
             "EXPTIME": 5.0, **CD_WCS,
         })
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertIn(FLAG_NO_WCS, flags_for(audits, "nowcs.fits"))
         self.assertNotIn(FLAG_NO_WCS, flags_for(audits, "wcs.fits"))
 
@@ -227,7 +228,7 @@ class TestWCSFlag(TempTreeTestCase):
         ]
         for i, (header, _) in enumerate(cases):
             write_fits(self.root / f"{i}.fits", header)
-        _, audits = scan_directory(self.root)
+        _, audits, _unreadable = scan_directory(self.root)
         for i, (_, detail) in enumerate(cases):
             name = f"{i}.fits"
             with self.subTest(name=name):
@@ -244,7 +245,7 @@ class TestWCSFlag(TempTreeTestCase):
             {"CD1_1": 1e-8, "CD2_2": -1e-8},
         ]):
             write_fits(self.root / f"{i}.fits", header)
-        _, audits = scan_directory(self.root)
+        _, audits, _unreadable = scan_directory(self.root)
         self.assertFalse(any(a["flag"] == "invalid_wcs" for a in audits))
 
 
@@ -268,7 +269,7 @@ class TestSexagesimal(TempTreeTestCase):
             "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
             "EXPTIME": 10.0, "RA": "10:30:00", "DEC": "-20:30:00", **CD_WCS,
         })
-        rows, _audits = scan_directory(self.root)
+        rows, _audits, _unreadable = scan_directory(self.root)
         row = row_for(rows, "sexa.fits")
         self.assertAlmostEqual(float(row["ra_deg"]), 157.5, places=6)
         self.assertAlmostEqual(float(row["dec_deg"]), -20.5, places=6)
@@ -277,7 +278,7 @@ class TestSexagesimal(TempTreeTestCase):
 class TestMissingFields(TempTreeTestCase):
     def test_missing_object_date_exptime_flagged(self):
         write_fits(self.root / "bare.fits", {"FILTER": "V", **CD_WCS})
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         flags = flags_for(audits, "bare.fits")
         self.assertIn(FLAG_MISSING_OBJECT, flags)
         self.assertIn(FLAG_MISSING_DATE, flags)
@@ -681,7 +682,7 @@ class TestIntegrationTally(TempTreeTestCase):
 
 class TestAdversarial(TempTreeTestCase):
     def test_empty_directory(self):
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertEqual(rows, [])
         self.assertEqual(audits, [])
 
@@ -694,7 +695,7 @@ class TestAdversarial(TempTreeTestCase):
         fits.HDUList([primary, table]).writeto(
             self.root / "table.fits", overwrite=True
         )
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["file"], "table.fits")
         self.assertIn(FLAG_MISSING_OBJECT, flags_for(audits, "table.fits"))
@@ -712,7 +713,7 @@ class TestAdversarial(TempTreeTestCase):
         fits.HDUList([primary, image]).writeto(
             self.root / "ext.fits", overwrite=True
         )
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertEqual(row_for(rows, "ext.fits")["object"], "M42")
         self.assertEqual(audits, [])
 
@@ -727,7 +728,7 @@ class TestAdversarial(TempTreeTestCase):
             "EXPTIME": 10.0, **CD_WCS,
         })
         self.assertGreater(len(str(deep / name)), 240)
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["file"], name)
         self.assertEqual(audits, [])
@@ -735,7 +736,7 @@ class TestAdversarial(TempTreeTestCase):
     def test_non_fits_files_ignored(self):
         (self.root / "notes.txt").write_text("hello")
         (self.root / "data.csv").write_text("a,b\n1,2\n")
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertEqual(rows, [])
 
 
@@ -754,7 +755,7 @@ class TestReviewRegressions(TempTreeTestCase):
         fits.PrimaryHDU(
             header=header, data=np.zeros((4, 4), dtype=np.uint8)
         ).writeto(self.root / "h.fits", overwrite=True)
-        _rows, audits = scan_directory(self.root)
+        _rows, audits, _unreadable = scan_directory(self.root)
         self.assertNotIn(FLAG_DUPLICATE_KEYWORD, flags_for(audits, "h.fits"))
 
     def test_gzipped_fits_is_scanned(self):
@@ -768,7 +769,7 @@ class TestReviewRegressions(TempTreeTestCase):
         (self.root / "tmp.fits").unlink()
         (self.root / "real.fits.gz").write_bytes(gzip.compress(data))
         (self.root / "notes.gz").write_bytes(gzip.compress(b"not fits"))
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertEqual([r["file"] for r in rows], ["real.fits.gz"])
         self.assertEqual(rows[0]["object"], "M42")
         self.assertEqual(audits, [])
@@ -781,7 +782,7 @@ class TestReviewRegressions(TempTreeTestCase):
             "EXPTIME": 10.0, "RA": "not-a-number", "DEC": "-05d23m27.96s",
             **CD_WCS,
         })
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         row = row_for(rows, "bad.fits")
         self.assertEqual(row["ra_deg"], "")
         # The d/m/s sexagesimal form must convert, not be flagged.
@@ -802,7 +803,7 @@ class TestReviewRegressions(TempTreeTestCase):
             "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
             "EXPTIME": True, **CD_WCS,
         })
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         self.assertEqual(row_for(rows, "b.fits")["exptime_s"], "")
         self.assertIn(FLAG_MISSING_EXPTIME, flags_for(audits, "b.fits"))
 
@@ -815,7 +816,7 @@ class TestReviewRegressions(TempTreeTestCase):
             "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
             "EXPTIME": 10.0, "CDS_1": 1.0,
         })
-        _rows, audits = scan_directory(self.root)
+        _rows, audits, _unreadable = scan_directory(self.root)
         self.assertNotIn(FLAG_NO_WCS, flags_for(audits, "legacy.fits"))
         self.assertIn(FLAG_NO_WCS, flags_for(audits, "fake.fits"))
 
@@ -826,7 +827,7 @@ class TestReviewRegressions(TempTreeTestCase):
             "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
             "EXPTIME": "nan", "RA": "inf", "AIRMASS": "nan", **CD_WCS,
         })
-        rows, audits = scan_directory(self.root)
+        rows, audits, _unreadable = scan_directory(self.root)
         row = row_for(rows, "n.fits")
         self.assertEqual(row["exptime_s"], "")
         self.assertEqual(row["ra_deg"], "")
@@ -870,6 +871,103 @@ class TestCLI(TempTreeTestCase):
 
         rc = main(["scan", str(self.root / "does-not-exist")])
         self.assertEqual(rc, 2)
+
+
+class TestUnreadableFolders(TempTreeTestCase):
+    """Unreadable subfolders must be reported, never silently skipped."""
+
+    def _fake_walk(self, unreadable_name="unreadable"):
+        root = self.root
+        unreadable = root / unreadable_name
+
+        def walk(top, topdown=True, onerror=None, followlinks=False):
+            yield (str(root), ["readable", unreadable_name], ["root.fits"])
+            yield (str(root / "readable"), [], ["a.fits"])
+            if onerror is not None:
+                error = PermissionError(13, "Permission denied", str(unreadable))
+                onerror(error)
+
+        return walk
+
+    def _build_tree(self):
+        write_fits(self.root / "root.fits", {
+            "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
+            "EXPTIME": 10.0, **CD_WCS,
+        })
+        readable = self.root / "readable"
+        readable.mkdir()
+        write_fits(readable / "a.fits", {
+            "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
+            "EXPTIME": 10.0, **CD_WCS,
+        })
+        (self.root / "unreadable").mkdir()
+
+    def test_readable_tree_reports_no_unreadable_folders(self):
+        write_fits(self.root / "ok.fits", {
+            "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
+            "EXPTIME": 10.0, **CD_WCS,
+        })
+        rows, audits, unreadable = scan_directory(self.root)
+        self.assertEqual(unreadable, [])
+        self.assertEqual([r["file"] for r in rows], ["ok.fits"])
+
+    def test_scan_names_unreadable_folder_and_keeps_readable_rows(self):
+        self._build_tree()
+        with mock.patch("fitslog.core.os.walk", self._fake_walk()):
+            rows, _audits, unreadable = scan_directory(self.root)
+        self.assertEqual([r["file"] for r in rows], ["root.fits", "a.fits"])
+        self.assertEqual([item["folder"] for item in unreadable], ["unreadable"])
+        self.assertTrue(unreadable[0]["detail"].startswith("PermissionError"))
+
+    def test_cli_prints_folder_and_writes_audit_row(self):
+        from fitslog.cli import main
+
+        self._build_tree()
+        out = self.root / "log.csv"
+        audit = self.root / "audit.csv"
+        buffer = io.StringIO()
+        with mock.patch("fitslog.core.os.walk", self._fake_walk()), \
+                redirect_stdout(buffer):
+            rc = main(["scan", str(self.root), "--out", str(out),
+                       "--audit", str(audit)])
+        self.assertEqual(rc, 0)
+        printed = buffer.getvalue()
+        self.assertIn("Unreadable folders:", printed)
+        self.assertIn("unreadable", printed)
+        with open(out, newline="") as fh:
+            log_rows = list(csv.DictReader(fh))
+        self.assertEqual([row["file"] for row in log_rows],
+                         ["root.fits", "a.fits"])
+        with open(audit, newline="") as fh:
+            audit_rows = list(csv.DictReader(fh))
+        folder_rows = [r for r in audit_rows
+                       if r["flag"] == "unreadable_folder"]
+        self.assertEqual(len(folder_rows), 1)
+        self.assertEqual(folder_rows[0]["folder"], "unreadable")
+        self.assertEqual(folder_rows[0]["file"], "")
+
+    @unittest.skipIf(os.name == "nt",
+                     "chmod does not deny directory listing on Windows")
+    def test_real_unreadable_directory_is_reported(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root ignores directory permissions")
+        locked = self.root / "locked"
+        locked.mkdir()
+        write_fits(locked / "x.fits", {
+            "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
+            "EXPTIME": 10.0, **CD_WCS,
+        })
+        write_fits(self.root / "ok.fits", {
+            "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00",
+            "EXPTIME": 10.0, **CD_WCS,
+        })
+        os.chmod(locked, 0)
+        try:
+            rows, _audits, unreadable = scan_directory(self.root)
+        finally:
+            os.chmod(locked, 0o755)
+        self.assertEqual([r["file"] for r in rows], ["ok.fits"])
+        self.assertEqual([item["folder"] for item in unreadable], ["locked"])
 
 
 if __name__ == "__main__":

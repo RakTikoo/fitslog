@@ -30,6 +30,7 @@ __all__ = [
     "COLUMNS",
     "AUDIT_COLUMNS",
     "FLAG_UNREADABLE",
+    "FLAG_UNREADABLE_FOLDER",
     "FLAG_MISSING_OBJECT",
     "FLAG_MISSING_DATE",
     "FLAG_MISSING_EXPTIME",
@@ -84,6 +85,7 @@ COLUMNS = [
 AUDIT_COLUMNS = ["file", "folder", "flag", "detail"]
 
 FLAG_UNREADABLE = "unreadable"
+FLAG_UNREADABLE_FOLDER = "unreadable_folder"
 FLAG_MISSING_OBJECT = "missing_object"
 FLAG_MISSING_DATE = "missing_date"
 FLAG_MISSING_EXPTIME = "missing_exptime"
@@ -1115,11 +1117,33 @@ def _scan_one(path, root):
     return row, audits
 
 
-def find_fits_files(root):
-    """All FITS files under *root*, recursively, in sorted order."""
+def find_fits_files(root, unreadable_folders=None):
+    """All FITS files under *root*, recursively, in sorted order.
+
+    When *unreadable_folders* is a list, any folder the directory walk
+    cannot read is appended to it as ``{"folder": <relpath>, "detail":
+    <error>}`` instead of being skipped silently.  The walk still completes
+    for the rest of the tree.
+    """
     root = Path(root)
+
+    def _on_error(exc):
+        if unreadable_folders is None:
+            return
+        where = Path(getattr(exc, "filename", "") or root)
+        try:
+            rel = os.path.relpath(where, root)
+        except ValueError:
+            rel = str(where)
+        unreadable_folders.append(
+            {
+                "folder": "" if rel == "." else rel,
+                "detail": f"{type(exc).__name__}: {exc}"[:200],
+            }
+        )
+
     found = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_on_error):
         dirnames.sort()
         for name in sorted(filenames):
             if _is_fits_filename(name):
@@ -1128,14 +1152,20 @@ def find_fits_files(root):
 
 
 def scan_directory(root):
-    """Scan *root* recursively.  Returns (rows, audits)."""
+    """Scan *root* recursively.
+
+    Returns ``(rows, audits, unreadable_folders)``.  ``unreadable_folders``
+    names any subfolder the walk could not read, so a partial log is never
+    presented as a complete one.
+    """
     root = Path(root)
     rows, audits = [], []
-    for path in find_fits_files(root):
+    unreadable_folders = []
+    for path in find_fits_files(root, unreadable_folders):
         row, file_audits = _scan_one(path, root)
         rows.append(row)
         audits.extend(file_audits)
-    return rows, audits
+    return rows, audits, unreadable_folders
 
 
 def write_log_csv(rows, out_path):
