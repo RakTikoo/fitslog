@@ -886,6 +886,7 @@ class TallyResult:
     unreadable: list = field(default_factory=list)
     imagetyp_seen: bool = False
     untyped_tallied: int = 0
+    unrecognised_imagetypes: dict = field(default_factory=dict)
 
 
 def _tally_one(path):
@@ -943,6 +944,9 @@ def tally_directory(root):
         result.total_seconds += exptime
         if not facts["imagetyp_present"]:
             result.untyped_tallied += 1
+        elif facts["image_type"] not in ("", "science"):
+            counts = result.unrecognised_imagetypes
+            counts[facts["image_type"]] = counts.get(facts["image_type"], 0) + 1
     result.targets = sorted(
         groups.values(), key=lambda group: (-group.seconds, group.target)
     )
@@ -1019,6 +1023,14 @@ def format_tally_report(result):
         lines.append(
             "Excluded calibration frames (IMAGETYP flat, dark or bias): "
             f"{result.excluded_calibration}"
+        )
+    if result.unrecognised_imagetypes:
+        listed = ", ".join(
+            f"{value} ({count} {_frame_word(count)})"
+            for value, count in sorted(result.unrecognised_imagetypes.items())
+        )
+        lines.append(
+            "Unrecognised IMAGETYP values counted as light: " + listed
         )
     if result.unreadable:
         lines.append("Unreadable files: " + "; ".join(result.unreadable))

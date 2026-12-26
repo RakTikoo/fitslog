@@ -589,6 +589,62 @@ class TestIntegrationTally(TempTreeTestCase):
             report)
         self.assertNotIn("Note:", report)
 
+    def test_unrecognised_imagetyp_listed_as_light(self):
+        for i in range(3):
+            write_fits(self.root / f"typo{i}.fits",
+                       {"OBJECT": "M42", "EXPTIME": 100.0, "IMAGETYP": "ligth"})
+        write_fits(self.root / "object.fits",
+                   {"OBJECT": "M42", "EXPTIME": 100.0, "IMAGETYP": "OBJECT"})
+        result = tally_directory(self.root)
+        self.assertEqual(result.unrecognised_imagetypes, {"ligth": 3})
+        self.assertEqual(result.tallied_frames, 4)
+        self.assertEqual(result.total_seconds, 400.0)
+        report = format_tally_report(result)
+        self.assertIn(
+            "Unrecognised IMAGETYP values counted as light: ligth (3 frames)",
+            report)
+        self.assertNotIn("OBJECT", report)
+
+    def test_unrecognised_imagetyp_list_sorted_with_counts(self):
+        write_fits(self.root / "a.fits",
+                   {"OBJECT": "M42", "EXPTIME": 60.0, "IMAGETYP": "zzz"})
+        write_fits(self.root / "b1.fits",
+                   {"OBJECT": "M42", "EXPTIME": 60.0, "IMAGETYP": "aaa"})
+        write_fits(self.root / "b2.fits",
+                   {"OBJECT": "M42", "EXPTIME": 60.0, "IMAGETYP": "aaa"})
+        result = tally_directory(self.root)
+        report = format_tally_report(result)
+        self.assertIn(
+            "Unrecognised IMAGETYP values counted as light: "
+            "aaa (2 frames), zzz (1 frame)",
+            report)
+
+    def test_no_unrecognised_imagetyp_list_when_all_recognised(self):
+        write_fits(self.root / "light.fits",
+                   {"OBJECT": "M42", "EXPTIME": 300.0, "IMAGETYP": "Light"})
+        write_fits(self.root / "dark.fits",
+                   {"OBJECT": "M42", "EXPTIME": 300.0, "IMAGETYP": "dark"})
+        write_fits(self.root / "missing.fits",
+                   {"OBJECT": "M42", "EXPTIME": 300.0})
+        result = tally_directory(self.root)
+        self.assertEqual(result.unrecognised_imagetypes, {})
+        self.assertEqual(result.tallied_frames, 2)
+        self.assertEqual(result.total_seconds, 600.0)
+        report = format_tally_report(result)
+        self.assertNotIn("Unrecognised IMAGETYP", report)
+        self.assertIn("Grand total: 2 frames", report)
+
+    def test_unrecognised_imagetyp_not_counted_when_exptime_unusable(self):
+        write_fits(self.root / "good.fits",
+                   {"OBJECT": "M42", "EXPTIME": 60.0, "IMAGETYP": "ligth"})
+        write_fits(self.root / "noexp.fits",
+                   {"OBJECT": "M42", "IMAGETYP": "ligth"})
+        result = tally_directory(self.root)
+        self.assertEqual(result.unrecognised_imagetypes, {"ligth": 1})
+        self.assertEqual(result.tallied_frames, 1)
+        self.assertIn("Unrecognised IMAGETYP values counted as light: "
+                      "ligth (1 frame)", format_tally_report(result))
+
     def test_untyped_frames_tallied_and_noted_when_imagetyp_seen(self):
         write_fits(self.root / "typed.fits",
                    {"OBJECT": "M42", "EXPTIME": 100.0, "IMAGETYP": "object"})

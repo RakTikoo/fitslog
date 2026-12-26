@@ -212,6 +212,9 @@ The rules are deliberately plain, and nothing is dropped silently:
   tree has an `IMAGETYP` at all, everything is tallied as lights and
   the report says so; if only some files carry one, the tallied frames
   without one are counted as lights and the report says how many.
+  Tallied frames with an `IMAGETYP` the classifier does not recognise
+  as a calibration or science value are counted as lights and the
+  report lists each distinct value with its frame count.
 - Frames with no usable exposure time (missing, not a number, or
   negative) are excluded from the sums and named in the report.
   Unreadable files are named too.
@@ -274,7 +277,7 @@ Missing a spelling your instrument uses? It's a one-line addition to `ALIASES` �
 $ python3 run_tests.py
 ```
 
-59 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, integration-tally tests for CSV output, per-target and per-filter totals, missing targets, unusable exposure times and calibration frames mixed into the tree (with and without `IMAGETYP`), and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
+63 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, integration-tally tests for CSV output, per-target and per-filter totals, missing targets, unusable exposure times and calibration frames mixed into the tree (with and without `IMAGETYP`), and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
 
 ## Honest limits
 
@@ -289,7 +292,7 @@ $ python3 run_tests.py
 - The ±1 °C temperature tolerance is a practical default, not a camera specification. Tighten or loosen it with `--temperature-tolerance` for your sensor and cooling behaviour.
 - Calibration matching compares the distinct header values found in each folder. It does not decide whether you have *enough* darks, flats or bias frames, and a field missing from part of a set prevents that set from being called a match.
 - The tally sums what the headers claim. It cannot judge whether a frame is usable — a clouded-out or out-of-focus sub counts its full exposure time. It is bookkeeping, not quality culling.
-- The tally's calibration exclusion relies on `IMAGETYP`. Frames with no `IMAGETYP` are counted as lights (the report says how many), and an `IMAGETYP` value the classifier does not recognise as flat, dark or bias is treated as a light frame.
+- The tally's calibration exclusion relies on `IMAGETYP`. Frames with no `IMAGETYP` are counted as lights (the report says how many), and an `IMAGETYP` value the classifier does not recognise as flat, dark or bias or as a science spelling is treated as a light frame (the report lists each distinct unrecognised value with its frame count).
 
 ## Use with an AI agent
 
