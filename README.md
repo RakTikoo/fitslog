@@ -245,7 +245,7 @@ Calibration matching follows the same idea, using the first header that carries 
 | `missing_exptime` | No exposure-time keyword found (or it wasn't a number). |
 | `duplicate_keyword` | A keyword appears more than once in the header (detail names it). `COMMENT`, `HISTORY`, and `HIERARCH` cards are exempt — they repeat legitimately. The first value is the one logged. |
 | `no_wcs` | No WCS in the header: no CD matrix, no PC matrix, and no `CDELT`. |
-| `invalid_wcs` | Zero `CDELT1` or `CDELT2`, or a singular 2×2 CD or PC matrix. The detail names the problem. |
+| `invalid_wcs` | Zero `CDELT1` or `CDELT2`, or a singular or near-singular 2×2 CD or PC matrix. The detail names the problem. |
 | `impossible_value` | Negative exposure time, zero or negative airmass, RA outside 0 to 360 degrees or Dec outside -90 to 90 degrees. The audit names each affected field and the log retains the numeric values. |
 | `invalid_coordinate` | An RA or Dec value was present but could not be parsed as a number or sexagesimal (detail names the axis and the raw value). The `ra_deg`/`dec_deg` column is left empty for that axis rather than carrying raw text. |
 
@@ -275,7 +275,7 @@ Missing a spelling your instrument uses? It's a one-line addition to `ALIASES` �
 $ python3 run_tests.py
 ```
 
-60 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and no-WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, integration-tally tests for CSV output, per-target and per-filter totals, missing targets, unusable exposure times and calibration frames mixed into the tree (with and without `IMAGETYP`), and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
+62 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, integration-tally tests for CSV output, per-target and per-filter totals, missing targets, unusable exposure times and calibration frames mixed into the tree (with and without `IMAGETYP`), and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
 
 ## Honest limits
 
@@ -285,7 +285,7 @@ $ python3 run_tests.py
 - One row per file, from one header (see "Which header is used" above). Multi-extension mosaics logged per-extension are out of scope.
 - A subfolder that cannot be read is reported as `unreadable_folder` rather than silently skipped, but the files inside it are not logged — their headers cannot be recovered. Such a scan is a useful partial log, not a complete night.
 - The alias table covers common spellings, not every observatory that ever existed. If your instrument's spelling is missing, the file shows up with empty columns — the audit's missing-field flags make that visible rather than silent.
-- The WCS audit flags zero axis scales and exactly singular 2×2 CD or PC matrices. It does not check larger matrices, near-singular transforms or sky accuracy.
+- The WCS audit flags zero axis scales and singular or near-singular 2×2 CD or PC matrices. It flags a matrix when the absolute determinant is at most one millionth of the product of the two row lengths. It does not check larger matrices or sky accuracy.
 - Calibration matching is header-truth only. It can find disagreement between sets, but it cannot detect a wrong value that was written consistently into every header, and it does not judge the image data itself.
 - The ±1 °C temperature tolerance is a practical default, not a camera specification. Tighten or loosen it with `--temperature-tolerance` for your sensor and cooling behaviour.
 - Calibration matching compares the distinct header values found in each folder. It does not decide whether you have *enough* darks, flats or bias frames, and a field missing from part of a set prevents that set from being called a match.

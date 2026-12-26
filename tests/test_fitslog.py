@@ -240,10 +240,44 @@ class TestWCSFlag(TempTreeTestCase):
                     [detail],
                 )
 
+    def test_near_singular_wcs_flags_but_keeps_the_log_row(self):
+        for prefix in ("CD", "PC"):
+            with self.subTest(prefix=prefix):
+                path = self.root / "image.fits"
+                header = {
+                    "OBJECT": "M42", "DATE-OBS": "2026-01-01T22:00:00", "EXPTIME": 5.0,
+                    f"{prefix}1_1": 0.001, f"{prefix}1_2": 0.0,
+                    f"{prefix}2_1": 0.0, f"{prefix}2_2": 0.001,
+                }
+                write_fits(path, header)
+                normal_rows, audits, _ = scan_directory(self.root)
+                self.assertEqual(audits, [])
+                self.assertEqual(row_for(normal_rows, path.name)["object"], "M42")
+
+                header[f"{prefix}2_1"] = 0.001
+                header[f"{prefix}2_2"] = 1e-10
+                write_fits(path, header)
+                rows, audits, _ = scan_directory(self.root)
+                self.assertEqual(rows, normal_rows)
+                self.assertEqual(
+                    [(a["flag"], a["detail"]) for a in audits],
+                    [("invalid_wcs", f"{prefix} matrix is near-singular")],
+                )
+
+    def test_near_singular_wcs_threshold(self):
+        # With the default PC diagonal the ratio is 1 / sqrt(1 + shear**2).
+        for shear, invalid in [(-1_000_000, True), (-999_999, False)]:
+            with self.subTest(shear=shear):
+                write_fits(self.root / "pc.fits", {"PC002001": shear})
+                _, audits, _ = scan_directory(self.root)
+                self.assertEqual("invalid_wcs" in flags_for(audits, "pc.fits"), invalid)
+
     def test_valid_and_absent_wcs_are_not_invalid(self):
         for i, header in enumerate([
             {}, CD_WCS, {"CDELT1": -0.01}, {"PC1_2": 0.5},
             {"CD1_1": 1e-8, "CD2_2": -1e-8},
+            {"CD1_1": 1e-100, "CD2_2": -1e-100},
+            {"PC2_1": 1e7, "PC3_3": 1},
         ]):
             write_fits(self.root / f"{i}.fits", header)
         _, audits, _unreadable = scan_directory(self.root)

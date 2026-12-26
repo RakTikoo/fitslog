@@ -305,7 +305,7 @@ _WCS_MATRIX_RE = re.compile(r"^(?:CD|PC)(?:\d+_\d+|\d{6})$")
 
 
 def _wcs_problem(mapping):
-    """Report exact degeneracies, without guessing a tolerance for small scales."""
+    """Report zero axis scales and singular or near-singular 2x2 matrices."""
     for key in ("CDELT1", "CDELT2"):
         if _as_float(mapping.get(key)) == 0:
             return f"{key} is 0"
@@ -328,8 +328,13 @@ def _wcs_problem(mapping):
         else:
             diagonal = 1 if prefix == "PC" else 0
             a, d = entries.get((1, 1), diagonal), entries.get((2, 2), diagonal)
-            if a * d == entries.get((1, 2), 0) * entries.get((2, 1), 0):
+            b, c = entries.get((1, 2), 0), entries.get((2, 1), 0)
+            det = a * d - b * c
+            if det == 0:
                 return f"{prefix} matrix determinant is 0"
+            # Square |det| <= 1e-6 * |row1| * |row2| to keep Fraction arithmetic exact.
+            if (1_000_000 * det) ** 2 <= (a * a + b * b) * (c * c + d * d):
+                return f"{prefix} matrix is near-singular"
     return None
 
 

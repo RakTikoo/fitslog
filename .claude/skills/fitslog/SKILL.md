@@ -117,7 +117,7 @@ error in the detail column), `missing_object`,
 `missing_date`, `invalid_date` (a date value
 present but unparseable; `date_obs_iso` left empty), `missing_exptime`, `duplicate_keyword` (detail names the
 keyword; the first value is the one logged), `no_wcs`,
-`invalid_wcs` (zero axis scale or singular 2×2 CD or PC matrix),
+`invalid_wcs` (zero axis scale or singular or near-singular 2×2 CD or PC matrix),
 `impossible_value` (negative exposure, zero or negative airmass, or out-of-range RA or Dec), and
 `invalid_coordinate` (that axis is left empty in the log, never filled
 with raw text).
@@ -144,7 +144,7 @@ be trusted.
 - The alias table covers common spellings, not every observatory. A
   missing spelling shows up as empty columns, made visible by the
   missing-field flags rather than silently.
-- The WCS audit flags zero axis scales and exactly singular 2×2 CD or PC matrices. It does not check larger matrices, near-singular transforms or sky accuracy.
+- The WCS audit flags zero axis scales and singular or near-singular 2×2 CD or PC matrices. It flags a matrix when the absolute determinant is at most one millionth of the product of the two row lengths. It does not check larger matrices or sky accuracy.
 - Calibration matching is header-truth only: it cannot detect a wrong
   value written consistently into every header, judge image quality, or
   decide whether enough calibration frames were taken. The ±1 °C
