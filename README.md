@@ -85,14 +85,14 @@ Flagged files:
 sexagesimal RA/Dec in `bias_001.fits` came out as degrees:
 
 ```csv
-file,folder,date_obs,object,filter,exptime_s,instrument,telescope,ra_deg,dec_deg,airmass,observer,image_type
-flat_r.fits,night1,2026-01-01T21:00:00,flat,R,5,CamA,ScopeA,,,,,flat
-m42_ha.fits,night1,2026-01-01T22:05:00,M42,Ha,300,CamA,ScopeA,83.8221,-5.3911,1.19,Jo,science
-m42_r.fits,night1,2026-01-01T22:00:00,M42,R,30,CamA,ScopeA,83.8221,-5.3911,1.21,Jo,science
-bias_001.fits,raw,2026-01-01T20:00:00,bias,none,0,CamB,ScopeA,83.8221,-5.3911,,Jo,bias
-broken.fits,raw,,,,,,,,,,,
-dup.fits,raw,2026-01-01T23:00:00,M42,,45,,,,,,,
-mystery.fits,raw,,,V,60,CamB,ScopeA,,,,,science
+file,folder,date_obs,date_obs_iso,object,filter,exptime_s,instrument,telescope,ra_deg,dec_deg,airmass,observer,image_type
+flat_r.fits,night1,2026-01-01T21:00:00,2026-01-01T21:00:00,flat,R,5,CamA,ScopeA,,,,,flat
+m42_ha.fits,night1,2026-01-01T22:05:00,2026-01-01T22:05:00,M42,Ha,300,CamA,ScopeA,83.8221,-5.3911,1.19,Jo,science
+m42_r.fits,night1,2026-01-01T22:00:00,2026-01-01T22:00:00,M42,R,30,CamA,ScopeA,83.8221,-5.3911,1.21,Jo,science
+bias_001.fits,raw,2026-01-01T20:00:00,2026-01-01T20:00:00,bias,none,0,CamB,ScopeA,83.8221,-5.3911,,Jo,bias
+broken.fits,raw,,,,,,,,,,,,
+dup.fits,raw,2026-01-01T23:00:00,2026-01-01T23:00:00,M42,,45,,,,,,,
+mystery.fits,raw,,,,V,60,CamB,ScopeA,,,,,science
 ```
 
 `audit.csv` has one row per flag (a file can have several), with a detail
@@ -227,9 +227,9 @@ Calibration matching follows the same idea, using the first header that carries 
 
 ### Output columns
 
-`file, folder, date_obs, object, filter, exptime_s, instrument, telescope, ra_deg, dec_deg, airmass, observer, image_type`
+`file, folder, date_obs, date_obs_iso, object, filter, exptime_s, instrument, telescope, ra_deg, dec_deg, airmass, observer, image_type`
 
-- `date_obs` is copied as written in the header (no re-formatting — check the audit if you need uniform dates).
+- `date_obs` is copied as written in the header. `date_obs_iso` next to it is the same moment in one standard ISO format (`YYYY-MM-DDTHH:MM:SS`): the common FITS forms (with a `T` or a space, with or without fractional seconds, date-only) are normalised, fractional seconds are dropped and a date-only value is taken as midnight. A value that cannot be parsed leaves `date_obs_iso` empty and is flagged `invalid_date` in the audit.
 - `ra_deg` / `dec_deg` are decimal degrees. Sexagesimal strings (`05:35:17.304`, `05 35 17.3`, `5h35m17s`, `-05d23m27s`, `-05 23' 27"`) are converted; for RA the sexagesimal value is read as hours and multiplied by 15.
 - `image_type` comes from `IMAGETYP`, normalised to `science` / `flat` / `dark` / `bias` when recognisable (values containing "object", "science", "light", "sky", or "target" count as science; "zero" counts as bias); anything else is passed through lower-cased.
 
@@ -241,6 +241,7 @@ Calibration matching follows the same idea, using the first header that carries 
 | `unreadable_folder` | A subfolder could not be read during the scan, so files inside it are missing from the log. The folder is named in the `folder` column and the error in the detail column. |
 | `missing_object` | No object/target keyword found. |
 | `missing_date` | No `DATE-OBS`/`DATE_OBS` found. |
+| `invalid_date` | A `DATE-OBS`/`DATE_OBS` value was present but could not be parsed as a common FITS date form (detail gives the raw value); `date_obs_iso` is left empty. |
 | `missing_exptime` | No exposure-time keyword found (or it wasn't a number). |
 | `duplicate_keyword` | A keyword appears more than once in the header (detail names it). `COMMENT`, `HISTORY`, and `HIERARCH` cards are exempt — they repeat legitimately. The first value is the one logged. |
 | `no_wcs` | No WCS in the header: no CD matrix, no PC matrix, and no `CDELT`. |
@@ -274,13 +275,13 @@ Missing a spelling your instrument uses? It's a one-line addition to `ALIASES` �
 $ python3 run_tests.py
 ```
 
-51 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and no-WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, integration-tally tests for CSV output, per-target and per-filter totals, missing targets, unusable exposure times and calibration frames mixed into the tree (with and without `IMAGETYP`), and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
+60 tests, all on synthetic FITS files generated with Astropy: three keyword spellings normalising identically, corrupt-file handling, duplicate-keyword and no-WCS flags, sexagesimal conversion, table-only files, empty directories, and very long paths — plus calibration-match tests for a fully matching set and for gain, offset, dark-exposure, temperature, binning, flat-filter, image-size and missing-header mismatches, integration-tally tests for CSV output, per-target and per-filter totals, missing targets, unusable exposure times and calibration frames mixed into the tree (with and without `IMAGETYP`), and regression tests from an independent adversarial review (gzipped files, HIERARCH duplicates, invalid coordinates, DMS-style sexagesimal, non-numeric exposure values).
 
 ## Honest limits
 
 - Headers only: fitslog never looks at image data, so it cannot tell you a frame is clouded out or out of focus — only that its header is complete or not. For the same reason a file whose *data* section is truncated or corrupt but whose header is intact will scan cleanly; only files that cannot be opened as FITS at all are flagged `unreadable`.
 - Range checks cover exposure time (zero or above), airmass (strictly greater than zero), RA (0 to 360 degrees) and Dec (-90 to 90 degrees). RA and Dec endpoints are inclusive, as is zero exposure. The audit never clamps or wraps a value, and retains flagged values in the log.
-- `date_obs` is not normalised beyond choosing between the two spellings; two instruments can still write different date *formats*.
+- `date_obs` itself is copied as written; use `date_obs_iso` for the normalised form. Only the common FITS date forms are recognised (see Output columns) — anything else is flagged `invalid_date` rather than guessed.
 - One row per file, from one header (see "Which header is used" above). Multi-extension mosaics logged per-extension are out of scope.
 - A subfolder that cannot be read is reported as `unreadable_folder` rather than silently skipped, but the files inside it are not logged — their headers cannot be recovered. Such a scan is a useful partial log, not a complete night.
 - The alias table covers common spellings, not every observatory that ever existed. If your instrument's spelling is missing, the file shows up with empty columns — the audit's missing-field flags make that visible rather than silent.

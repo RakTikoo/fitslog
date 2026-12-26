@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fitslog.core import (  # noqa: E402
     FLAG_DUPLICATE_KEYWORD,
+    FLAG_INVALID_DATE,
     FLAG_MISSING_DATE,
     FLAG_MISSING_EXPTIME,
     FLAG_MISSING_OBJECT,
@@ -273,6 +274,50 @@ class TestSexagesimal(TempTreeTestCase):
         row = row_for(rows, "sexa.fits")
         self.assertAlmostEqual(float(row["ra_deg"]), 157.5, places=6)
         self.assertAlmostEqual(float(row["dec_deg"]), -20.5, places=6)
+
+
+class TestDateObsIso(TempTreeTestCase):
+    def test_common_forms_normalise_to_iso(self):
+        cases = {
+            "space.fits": ("2024-03-01 12:30:00", "2024-03-01T12:30:00"),
+            "frac.fits": ("2024-03-01T12:30:00.5", "2024-03-01T12:30:00"),
+            "dateonly.fits": ("2024-03-01", "2024-03-01T00:00:00"),
+            "plain.fits": ("2024-03-01T12:30:00", "2024-03-01T12:30:00"),
+        }
+        for name, (raw, _iso) in cases.items():
+            write_fits(self.root / name, {
+                "OBJECT": "M42", "DATE-OBS": raw, "EXPTIME": 10.0, **CD_WCS,
+            })
+        rows, audits, _unreadable = scan_directory(self.root)
+        for name, (raw, iso) in cases.items():
+            row = row_for(rows, name)
+            self.assertEqual(row["date_obs"], raw)  # original kept unchanged
+            self.assertEqual(row["date_obs_iso"], iso)
+            self.assertNotIn(FLAG_INVALID_DATE, flags_for(audits, name))
+
+    def test_unparseable_date_flagged_and_iso_empty(self):
+        for raw in ("not-a-date", "2024-13-40T12:30:00", "01/03/2024"):
+            write_fits(self.root / "bad.fits", {
+                "OBJECT": "M42", "DATE-OBS": raw, "EXPTIME": 10.0, **CD_WCS,
+            })
+            rows, audits, _unreadable = scan_directory(self.root)
+            row = row_for(rows, "bad.fits")
+            self.assertEqual(row["date_obs"], raw)
+            self.assertEqual(row["date_obs_iso"], "")
+            self.assertIn(FLAG_INVALID_DATE, flags_for(audits, "bad.fits"))
+            (self.root / "bad.fits").unlink()
+
+    def test_missing_date_both_columns_empty_no_invalid_flag(self):
+        write_fits(self.root / "nodate.fits", {
+            "OBJECT": "M42", "EXPTIME": 10.0, **CD_WCS,
+        })
+        rows, audits, _unreadable = scan_directory(self.root)
+        row = row_for(rows, "nodate.fits")
+        self.assertEqual(row["date_obs"], "")
+        self.assertEqual(row["date_obs_iso"], "")
+        flags = flags_for(audits, "nodate.fits")
+        self.assertIn(FLAG_MISSING_DATE, flags)
+        self.assertNotIn(FLAG_INVALID_DATE, flags)
 
 
 class TestMissingFields(TempTreeTestCase):

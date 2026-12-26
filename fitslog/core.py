@@ -19,6 +19,7 @@ import os
 import re
 import warnings
 from collections import Counter
+from datetime import datetime
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -33,6 +34,7 @@ __all__ = [
     "FLAG_UNREADABLE_FOLDER",
     "FLAG_MISSING_OBJECT",
     "FLAG_MISSING_DATE",
+    "FLAG_INVALID_DATE",
     "FLAG_MISSING_EXPTIME",
     "FLAG_DUPLICATE_KEYWORD",
     "FLAG_NO_WCS",
@@ -77,7 +79,7 @@ ALIASES = {
 }
 
 COLUMNS = [
-    "file", "folder", "date_obs", "object", "filter", "exptime_s",
+    "file", "folder", "date_obs", "date_obs_iso", "object", "filter", "exptime_s",
     "instrument", "telescope", "ra_deg", "dec_deg", "airmass",
     "observer", "image_type",
 ]
@@ -88,6 +90,7 @@ FLAG_UNREADABLE = "unreadable"
 FLAG_UNREADABLE_FOLDER = "unreadable_folder"
 FLAG_MISSING_OBJECT = "missing_object"
 FLAG_MISSING_DATE = "missing_date"
+FLAG_INVALID_DATE = "invalid_date"
 FLAG_MISSING_EXPTIME = "missing_exptime"
 FLAG_DUPLICATE_KEYWORD = "duplicate_keyword"
 FLAG_NO_WCS = "no_wcs"
@@ -1032,6 +1035,38 @@ def format_tally_report(result):
     return "\n".join(lines)
 
 
+
+# Common FITS DATE-OBS forms: date-only, or date + time separated by "T"
+# or a space, with optional fractional seconds.
+_DATE_OBS_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})"
+    r"(?:[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?)?$"
+)
+
+
+def normalise_date_obs(value):
+    """Return *value* as ``YYYY-MM-DDTHH:MM:SS``, or ``""`` if unparseable.
+
+    Accepts the common FITS forms: ``2024-03-01``, ``2024-03-01 12:30:00``
+    and ``2024-03-01T12:30:00.5`` (fractional seconds are dropped; a
+    date-only value is taken as midnight).  Anything else -- including
+    impossible dates such as ``2024-13-40`` -- returns ``""`` so the
+    caller can flag it instead of guessing.
+    """
+    match = _DATE_OBS_RE.match(value.strip()) if value else None
+    if not match:
+        return ""
+    year, month, day, hour, minute, second = match.groups()
+    try:
+        moment = datetime(
+            int(year), int(month), int(day),
+            int(hour or 0), int(minute or 0), int(second or 0),
+        )
+    except ValueError:
+        return ""
+    return moment.strftime("%Y-%m-%dT%H:%M:%S")
+
+
 # ---------------------------------------------------------------------------
 # Scanning
 # ---------------------------------------------------------------------------
@@ -1061,6 +1096,9 @@ def _scan_one(path, root):
         return row, audits
 
     row["date_obs"] = _clean_str(_first(mapping, "date_obs"))
+    row["date_obs_iso"] = normalise_date_obs(row["date_obs"])
+    if row["date_obs"] and not row["date_obs_iso"]:
+        flag(FLAG_INVALID_DATE, f"DATE-OBS: {row['date_obs']}")
     row["object"] = _clean_str(_first(mapping, "object"))
     row["filter"] = _clean_str(_first(mapping, "filter"))
     row["instrument"] = _clean_str(_first(mapping, "instrument"))

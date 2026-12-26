@@ -70,10 +70,12 @@ filter. A missing filter is labelled `(no filter)`.
 
 ## Reading the results
 
-The night log's columns are `file, folder, date_obs, object, filter,
+The night log's columns are `file, folder, date_obs, date_obs_iso, object, filter,
 exptime_s, instrument, telescope, ra_deg, dec_deg, airmass, observer,
 image_type`. `folder` is relative to the folder scanned. `date_obs` is
-copied as written in the header (not re-formatted); RA/Dec come out as
+copied as written in the header, and `date_obs_iso` beside it is the
+same moment normalised to `YYYY-MM-DDTHH:MM:SS` (common FITS forms;
+unparseable values leave it empty and are flagged `invalid_date`); RA/Dec come out as
 decimal degrees, with sexagesimal strings converted.
 
 For `match`, the report gives one verdict per calibration folder and
@@ -112,7 +114,8 @@ The flags are: `unreadable` (not openable as FITS at all), `unreadable_folder`
 missing from the log; the folder is named in the printed summary and, with
 `--audit`, as an audit row with the folder in the `folder` column and the
 error in the detail column), `missing_object`,
-`missing_date`, `missing_exptime`, `duplicate_keyword` (detail names the
+`missing_date`, `invalid_date` (a date value
+present but unparseable; `date_obs_iso` left empty), `missing_exptime`, `duplicate_keyword` (detail names the
 keyword; the first value is the one logged), `no_wcs`,
 `invalid_wcs` (zero axis scale or singular 2×2 CD or PC matrix),
 `impossible_value` (negative exposure, zero or negative airmass, or out-of-range RA or Dec), and
@@ -132,8 +135,9 @@ be trusted.
   greater than zero), RA (0 to 360 degrees) and Dec (-90 to 90
   degrees). RA, Dec and zero-exposure endpoints are included. Values
   outside these ranges remain in the log.
-- `date_obs` is not normalised beyond choosing between the two spellings;
-  two instruments can still write different date formats.
+- `date_obs` is copied as written; `date_obs_iso` carries the
+  normalised form, and only common FITS date forms are recognised —
+  anything else is flagged `invalid_date`, never guessed.
 - One row per file, from one header (the primary header, or the first
   extension header carrying a recognised keyword if the primary carries
   none). Per-extension logging of multi-extension mosaics is out of scope.
