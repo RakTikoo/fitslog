@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A DATE-OBS flagged invalid_date, with date_obs_iso left empty — fitslog by RakTikoo</title>
+<meta name="description" content="A DATE-OBS written with slashes, or an impossible date like 2024-02-30, leaves fitslog's date_obs_iso column empty and earns an invalid_date flag in the audit. Which forms are accepted, why the rest are flagged instead of guessed, and the scan output that names them.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+</head>
+<body>
+
+<h1>A DATE-OBS flagged <code>invalid_date</code>, with <code>date_obs_iso</code> left empty</h1>
+
+<p>The night log has a row for the file and <code>date_obs</code>
+copied exactly as written — but <code>date_obs_iso</code>, the
+normalised column beside it, is empty, and the audit carries an
+<code>invalid_date</code> flag for the file. That is
+<a href="https://github.com/RakTikoo/fitslog">fitslog by
+RakTikoo</a> saying: this <code>DATE-OBS</code> value is not one of
+the common FITS forms, and it will not guess which moment was
+meant.</p>
+
+<h2>Which forms are accepted, and which are not</h2>
+
+<p>The normaliser accepts the common FITS forms: a date alone
+(<code>2024-03-01</code>), or a date and time separated by
+<code>T</code> or a space (<code>2024-03-01T22:15:00</code>,
+<code>2024-03-01 22:15:00</code>), with optional fractional seconds,
+which are dropped; a date-only value is taken as midnight.
+Anything else comes back empty and is flagged instead. The two
+cases that bite in practice:</p>
+
+<ul>
+  <li><strong>A different separator.</strong> Some capture software
+  writes <code>2024/03/01 22:20:00</code>. The moment is probably
+  obvious to a human reader — but <code>03/01</code> is March 1 in
+  one convention and January 3 in another, and a log sorted on a
+  guessed date is worse than a log with a visible hole.</li>
+  <li><strong>An impossible date.</strong> <code>2024-02-30</code>
+  is well-formed text and a day that does not exist. Is it a typo
+  for February 29 or for March 1? The header does not say, so the
+  value is flagged, not repaired.</li>
+</ul>
+
+<h2>How to spot it</h2>
+
+<p>Two places, both written by the scan: the summary counts the
+flag, and the audit CSV names the file and the raw value. An empty
+<code>date_obs_iso</code> beside a non-empty <code>date_obs</code>
+in the log is the same signal. (A file with no
+<code>DATE-OBS</code> at all gets a different flag,
+<code>missing_date</code> — that is an absence, not an unparseable
+value.)</p>
+
+<h2>The check</h2>
+
+<p>On a folder of three files — one good
+<code>DATE-OBS</code>, one slash-form, one February 30 — a real
+run prints:</p>
+
+<pre><code>$ fitslog scan night1 --out nightlog.csv --audit audit.csv
+Files scanned: 3
+Rows written: 3
+Flagged files: 2
+Top flags:
+  invalid_date: 2
+Night log: nightlog.csv
+Audit: audit.csv
+
+Flagged files:
+  light_002.fits: invalid_date
+  light_003.fits: invalid_date</code></pre>
+
+<p>In the log, the good file's <code>date_obs_iso</code> reads
+<code>2024-03-01T22:15:00</code>; the other two rows keep their
+<code>date_obs</code> as written and leave
+<code>date_obs_iso</code> empty. The audit says exactly what was
+found:</p>
+
+<pre><code>$ cat audit.csv
+file,folder,flag,detail
+light_002.fits,,invalid_date,DATE-OBS: 2024/03/01 22:20:00
+light_003.fits,,invalid_date,DATE-OBS: 2024-02-30T22:25:00</code></pre>
+
+<p>The fix belongs at the source: set the capture program to
+write one of the accepted forms, or correct the header. The flag
+is the tool working as intended — the alternative is a silently
+wrong date in every downstream sort and tally. The general
+procedure is on the
+<a href="turn-a-folder-of-fits-files-into-a-night-log.html">how
+to turn a folder of FITS files into a night log</a> page. Install
+it with:</p>
+
+<pre><code>pip install fitslog</code></pre>
+
+<h2>Honest limits</h2>
+
+<p>fitslog reads headers only, and this flag is about form, not
+truth: a wrong-but-well-formed date — the clock was set a day
+off, in perfect ISO format — normalises cleanly and is not
+flagged. Only the common FITS forms are recognised; a legitimate
+but unusual form is flagged rather than guessed, by design.
+<code>date_obs</code> itself is always copied as written — use
+<code>date_obs_iso</code> for the normalised form. The full limits
+list is on the <a href="index.html">index page</a>; the test
+numbers are on the <a href="numbers.html">measured results</a>
+page.</p>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/fitslog">fitslog by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>
