@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="icon.png">
+<title>Check one FITS file's headers before it goes in the night log — fitslog web checker</title>
+<meta name="description" content="Check one FITS file's headers — the date, target, exposure and sky position fitslog reads for its night log — and see every problem fitslog would flag. Free, no install, nothing is uploaded: the real fitslog checker runs in your browser, headers only.">
+<style>
+  :root{--ink:#1c2733;--muted:#5a6a78;--line:#d4dde4;--bg:#f6f8fa;--panel:#fff;--accent:#1f4e79;--ok:#1d7a3a;--bad:#b3261e;--warn:#9a6a00}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  main{max-width:880px;margin:0 auto;padding:28px 18px 60px}
+  h1{font-size:28px;margin:0 0 4px} h1 .name{color:var(--accent)}
+  .sub{color:var(--muted);margin:0 0 20px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;margin:0 0 18px}
+  label{font-weight:600;display:block;margin-bottom:6px}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+  button{font:inherit;font-weight:600;cursor:pointer;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:#fff;padding:9px 18px}
+  button.secondary{background:#fff;color:var(--accent)} button:disabled{opacity:.55;cursor:wait}
+  .status{color:var(--muted)} .verdict{font-size:20px;font-weight:700;margin:0 0 6px}
+  .verdict.valid{color:var(--ok)} .verdict.invalid{color:var(--bad)}
+  ul.findings{margin:8px 0 0;padding-left:20px} ul.findings li{margin:5px 0}
+  .tag{display:inline-block;font-size:12px;font-weight:700;border-radius:4px;padding:1px 6px;margin-right:6px;color:#fff}
+  .tag.error{background:var(--bad)} .tag.warning{background:var(--warn)}
+  .rule{color:var(--muted);font-size:13px} .hidden{display:none}
+  .fineprint{color:var(--muted);font-size:14px} a{color:var(--accent)}
+  code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+  table.rowtab{border-collapse:collapse;width:100%;margin-top:10px}
+  table.rowtab td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top;font-size:14px}
+  table.rowtab td.k{font-weight:600;white-space:nowrap;background:#fbfcfd}
+  .panel.dragging{outline:2px dashed var(--accent);outline-offset:-6px}
+  footer{margin-top:3rem;padding-top:1rem;border-top:1px solid #ddd;font-size:.9rem;color:#555}
+</style>
+</head>
+<body>
+<main>
+  <h1><span class="name">fitslog</span> — check one FITS file's headers</h1>
+  <p class="sub">
+    fitslog builds a night log from the headers of your FITS files — the date,
+    target, exposure and sky position — and flags the files whose headers would
+    put a wrong or empty row in that log. Check one file here before it joins
+    the pile. This page runs the real fitslog checker in your browser.
+    <strong>Nothing is uploaded</strong> — the file never leaves this page, and
+    nothing is stored. fitslog reads headers only; your image data is never
+    loaded, here or in the installable tool.
+  </p>
+
+  <div class="panel" id="dropPanel">
+    <label>One FITS file</label>
+    <p class="fineprint" style="margin:0">Drag the file onto this panel and drop it — it is checked as soon as it loads.</p>
+    <div class="row">
+      <button id="run" disabled>Loading the checker…</button>
+      <button id="sample" class="secondary" type="button">Try a sample file with known problems</button>
+      <span>
+        <label for="file" style="display:inline;font-weight:400;">or choose the file:</label>
+        <input id="file" type="file" accept=".fits,.fit,.fts,.gz">
+      </span>
+    </div>
+    <p class="fineprint" style="margin:8px 0 0">Choosing a file, dropping one, or trying the sample runs the check straight away. There is nothing to paste — a FITS file is not text.</p>
+    <p class="status" id="status">Loading the checker (a few seconds, first visit only — it includes the Astropy library)…</p>
+    <p class="fineprint">One file at a time. The installable fitslog scans a whole
+    folder tree of FITS files in one run and writes the night-log CSV, the audit
+    list, calibration checks and per-target totals — this page is the one-file
+    check from that same scan. Compressed files (<code>.fits.gz</code> and the
+    other wrappers Astropy opens) work too.</p>
+  </div>
+
+  <div class="panel hidden" id="resultPanel">
+    <p class="verdict" id="verdict"></p>
+    <p id="summary" class="fineprint"></p>
+    <ul class="findings" id="findings"></ul>
+    <div id="rowBox"></div>
+    <div class="row">
+      <button id="report" class="secondary" type="button">Download the report (HTML)</button>
+    </div>
+    <p class="fineprint">
+      The report is one file you can save or send. It shows the result, every
+      problem found in plain words, and the night-log row this file produced.
+    </p>
+  </div>
+
+  <p class="fineprint">
+    The browser checker runs the same fitslog code as the installable tool. Its
+    bundled Astropy library is version 7.0.0, older than the desktop tool's
+    current 8.x; the two are verified to give identical results on fitslog's
+    test corpus (the sample tree and generated problem files), and that check
+    runs again on every change. Free and open source (MIT) —
+    <a href="https://github.com/RakTikoo/fitslog">the fitslog repository</a> has
+    the full details and the installable version.
+  </p>
+
+  <footer>
+    <p><a href="index.html">fitslog</a> · <a href="date-obs-invalid-date.html">A DATE-OBS flagged invalid_date</a> · <a href="turn-a-folder-of-fits-files-into-a-night-log.html">Turn a folder of FITS files into a night log</a></p>
+    <p><a href="https://github.com/RakTikoo/fitslog">fitslog by RakTikoo</a> — free and open source (MIT)</p>
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<script>
+"use strict";
+let pyodide=null, lastResult=null, lastBytes=null, lastName="file.fits", sourceDesc="file";
+const $=(id)=>document.getElementById(id);
+async function init(){
+  pyodide=await loadPyodide({indexURL:"https://cdn.jsdelivr.net/pyodide/v0.27.7/full/"});
+  await pyodide.loadPackage("astropy");
+  pyodide.FS.mkdir("/pkg"); pyodide.FS.mkdir("/pkg/fitslog"); pyodide.FS.mkdir("/scan");
+  for(const f of ["__init__.py","__main__.py","cli.py","core.py","report.py"]){
+    const r=await fetch("py/fitslog/"+f); if(!r.ok) throw new Error("could not load "+f);
+    pyodide.FS.writeFile("/pkg/fitslog/"+f, await r.text());
+  }
+  pyodide.runPython("import sys; sys.path.insert(0,'/pkg')");
+  $("status").textContent="Checker ready. It runs the same code as the fitslog tool you can install, here in your browser.";
+  const b=$("run"); b.disabled=false; b.textContent="Check the file again";
+}
+function esc(s){return String(s).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function safeName(n){ return (n||"file.fits").split(/[\\/]/).pop().replace(/[^\w.\- ]/g,"_") || "file.fits"; }
+const SCAN_SNIPPET=[
+  "import json, os",
+  "for _n in os.listdir('/scan'): os.remove('/scan/' + _n)",
+  "open('/scan/' + fname, 'wb').write(bytes(inp.to_py()))",
+  "from fitslog.core import scan_directory",
+  "_rows, _audits, _unread = scan_directory('/scan')",
+  "json.dumps({'rows': _rows, 'audits': _audits})"
+].join("\n");
+async function runCheck(){
+  if(!lastBytes){ $("status").textContent="Choose a file, drop one, or use the sample first."; return; }
+  pyodide.globals.set("inp", lastBytes); pyodide.globals.set("fname", safeName(lastName));
+  lastResult=JSON.parse(pyodide.runPython(SCAN_SNIPPET)); showResult();
+}
+const PLAIN={
+  "invalid_date":{headline:"The observation date in the header cannot be read as a date.", fix:"fitslog leaves the log's date column empty for this file, so the frame sorts wrong or vanishes from date searches. To fix it: write DATE-OBS as an ISO date — 2026-01-01 or 2026-01-01T22:00:00 — and make sure the day and month are real."},
+  "no_wcs":{headline:"The header carries no sky-position (WCS) information.", fix:"Nothing in the log breaks, but tools that need to know where the frame points will find nothing. Calibration frames often have no WCS and that is normal for them."},
+  "duplicate_keyword":{headline:"A header keyword appears more than once.", fix:"Different tools read different copies, so the value in the log may not be the one you expect. To fix it: remove the extra copy in the program that wrote the file."}
+};
+const FLAG_TEXT={
+  "unreadable":"The file could not be opened as a FITS file at all.",
+  "missing_object":"No target name (OBJECT) in the header — the log row names no target.",
+  "missing_date":"No DATE-OBS in the header — the log row has no date.",
+  "missing_exptime":"No exposure time (EXPTIME) in the header — the log row has no exposure.",
+  "invalid_wcs":"The sky-position (WCS) keywords are present but do not form a usable position.",
+  "invalid_coordinate":"A coordinate value could not be read as a number, so it was left out of the log row.",
+  "impossible_value":"A value is outside the range it can physically have."
+};
+function renderFindings(r){
+  const ul=$("findings"); ul.innerHTML="";
+  if(!r.audits.length){const li=document.createElement("li"); li.textContent="No findings. Nothing in this file's headers breaks a rule fitslog checks."; ul.appendChild(li); return;}
+  const groups=new Map();
+  for(const a of r.audits){ if(!groups.has(a.flag)) groups.set(a.flag,[]); groups.get(a.flag).push(a); }
+  for(const g of groups.values()){
+    const a0=g[0], li=document.createElement("li");
+    const tag='<span class="tag warning">flag</span>';
+    const plain=PLAIN[a0.flag];
+    const details=g.map(a=>a.detail).filter(Boolean);
+    if(plain){
+      li.innerHTML=tag+"<strong>"+esc(plain.headline)+"</strong> "+esc(plain.fix)+' <span class="rule">('+(details.length?esc(details.join("; "))+" — ":"")+"flag "+esc(a0.flag)+")</span>";
+    } else {
+      li.innerHTML=tag+esc(FLAG_TEXT[a0.flag]||a0.flag)+(details.length?(" "+esc(details.join("; "))):"")+' <span class="rule">(flag '+esc(a0.flag)+")</span>";
+    }
+    ul.appendChild(li);
+  }
+}
+const ROW_LABELS=[["date_obs","Date (as written)"],["date_obs_iso","Date (normalised)"],["object","Target"],["filter","Filter"],["exptime_s","Exposure (s)"],["instrument","Instrument"],["telescope","Telescope"],["ra_deg","RA (degrees)"],["dec_deg","Dec (degrees)"],["airmass","Airmass"],["observer","Observer"],["image_type","Image type"]];
+function showResult(){
+  const r=lastResult, panel=$("resultPanel"); panel.classList.remove("hidden");
+  const v=$("verdict");
+  const shown=sourceDesc==="sample"?"the sample file":lastName;
+  const n=r.audits.length;
+  v.textContent=n?("PROBLEMS FOUND — "+n+" flag"+(n===1?"":"s")):"CLEAN — no problems found";
+  v.className="verdict "+(n?"invalid":"valid");
+  $("summary").textContent="Checked "+shown+": fitslog read its headers and produced the night-log row below."+(n?(" "+n+" of the things fitslog checks were flagged; the rest of the row is as shown."):" Every field fitslog checks came through clean.");
+  renderFindings(r);
+  const row=r.rows[0]||{};
+  let html='<table class="rowtab"><tr><td class="k">Night-log row for this file</td><td></td></tr>';
+  for(const [key,label] of ROW_LABELS){ html+='<tr><td class="k">'+esc(label)+'</td><td>'+(row[key]?esc(row[key]):'<span class="rule">(empty)</span>')+"</td></tr>"; }
+  html+="</table>";
+  $("rowBox").innerHTML=html;
+  panel.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function buildReport(){
+  pyodide.globals.set("inp", lastBytes); pyodide.globals.set("fname", safeName(lastName));
+  pyodide.globals.set("when", new Date().toISOString().slice(0,16).replace("T"," ")+" UTC");
+  return pyodide.runPython([
+    "import csv, io, os",
+    "for _n in os.listdir('/scan'): os.remove('/scan/' + _n)",
+    "open('/scan/' + fname, 'wb').write(bytes(inp.to_py()))",
+    "from fitslog.core import scan_directory, summarise, COLUMNS",
+    "from fitslog.report import build_html_report",
+    "from fitslog import __version__",
+    "_rows, _audits, _unread = scan_directory('/scan')",
+    "_summary, _fc, _ff = summarise(_rows, _audits)",
+    "_buf = io.StringIO(); _w = csv.DictWriter(_buf, fieldnames=COLUMNS); _w.writeheader(); _w.writerows(_rows)",
+    "_art = _summary + '\\n\\nNight-log row (CSV):\\n' + _buf.getvalue()",
+    "build_html_report(tool='fitslog', version=__version__, repo_url='https://github.com/RakTikoo/fitslog', verdict_label='PROBLEMS FOUND' if _audits else 'PASS', verdict_class='invalid' if _audits else 'valid', summary=f'Checked {fname} (one file, headers only): {len(_audits)} flagged item(s).', findings=[('warning', a['flag'], (fname + ': ' + a['detail']) if a.get('detail') else fname) for a in _audits], artefact_label='Night-log row for the checked file', artefact_text=_art, when=when)"
+  ].join("\n"));
+}
+function makeSample(){
+  return pyodide.runPython([
+    "import numpy as np",
+    "from astropy.io import fits",
+    "_h = fits.Header()",
+    "_h['TARGET'] = 'M42'",
+    "_h['DATE-OBS'] = '2026-02-30T22:00:00'",
+    "_h['EXPOSURE'] = 30.0",
+    "_h['INSTRUME'] = 'CamA'",
+    "import io",
+    "_buf = io.BytesIO()",
+    "fits.PrimaryHDU(header=_h, data=np.zeros((8, 8), dtype=np.uint8)).writeto(_buf)",
+    "_buf.getvalue()"
+  ].join("\n"));
+}
+$("run").addEventListener("click", ()=>{ runCheck(); });
+$("sample").addEventListener("click", ()=>{ if(!pyodide) return; const b=makeSample(); lastBytes=(b instanceof Uint8Array)?b:new Uint8Array(b.toJs()); if(b.destroy) b.destroy(); lastName="sample-problem.fits"; sourceDesc="sample"; runCheck(); });
+async function loadFile(file){ if(!file) return; lastName=file.name; sourceDesc="file"; lastBytes=new Uint8Array(await file.arrayBuffer()); if(pyodide) runCheck(); }
+$("file").addEventListener("change", (ev)=>{ loadFile(ev.target.files[0]); });
+const dropPanel=$("dropPanel");
+["dragenter","dragover"].forEach(t=>dropPanel.addEventListener(t,(ev)=>{ ev.preventDefault(); dropPanel.classList.add("dragging"); }));
+["dragleave","drop"].forEach(t=>dropPanel.addEventListener(t,(ev)=>{ ev.preventDefault(); dropPanel.classList.remove("dragging"); }));
+dropPanel.addEventListener("drop",(ev)=>{ const f=ev.dataTransfer&&ev.dataTransfer.files&&ev.dataTransfer.files[0]; if(f) loadFile(f); });
+$("report").addEventListener("click", ()=>{ if(!lastResult) return; const blob=new Blob([buildReport()],{type:"text/html"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="fitslog-report-"+lastName.replace(/\.(fits|fit|fts)(\.gz)?$/i,"")+".html"; a.click(); URL.revokeObjectURL(a.href); });
+init().catch((err)=>{ $("status").textContent="The checker could not be loaded ("+err.message+"). Check your connection and reload the page."; });
+</script>
+</body>
+</html>
