@@ -11,6 +11,8 @@ Free and open source (MIT). No account, no uploads, everything runs on your mach
 
 ![fitslog terminal demo](docs/demo.gif)
 
+**Web page:** https://raktikoo.github.io/tools/fitslog/
+
 ## Install
 
 ```console
