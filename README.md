@@ -306,3 +306,7 @@ real name (`fitslog`) — the standard matches a skill to its folder name.
 ## License
 
 MIT — see `LICENSE`.
+
+## Shareable HTML report
+
+`fitslog scan ... --report-html report.html` also writes one self-contained HTML report page — the verdict, every flagged file in plain words, and the night-log summary, with the date and tool version. It has no scripts and no external resources, so it can be saved or shared as-is.

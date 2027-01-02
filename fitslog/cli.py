@@ -12,6 +12,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from . import __version__
 from .core import (
     FLAG_UNREADABLE_FOLDER,
     TEMPERATURE_TOLERANCE_C,
@@ -26,6 +27,7 @@ from .core import (
     write_log_csv,
     write_tally_csv,
 )
+from .report import build_html_report
 
 
 def build_parser():
@@ -52,6 +54,13 @@ def build_parser():
         "--audit",
         default=None,
         help="Optional: also write the audit (one row per flag) to this CSV.",
+    )
+    scan.add_argument(
+        "--report-html",
+        default=None,
+        metavar="PATH",
+        help="Optional: also write one self-contained shareable HTML "
+             "report page (verdict, flagged files, summary) to PATH.",
     )
 
     match = sub.add_parser(
@@ -210,6 +219,36 @@ def main(argv=None):
             return 2
 
         summary, _flag_counts, _flagged = summarise(rows, audits)
+        if args.report_html:
+            findings = []
+            for entry in audits:
+                name = (str(Path(entry["folder"]) / entry["file"])
+                        if entry["folder"] else entry["file"])
+                findings.append(("warning", entry["flag"],
+                                 f"{name}: {entry['detail']}" if entry.get("detail") else name))
+            for item in unreadable_folders:
+                findings.append(("error", FLAG_UNREADABLE_FOLDER,
+                                 f"{item['folder'] or '.'}: {item['detail']}"))
+            artefact = summary + "\n\nFiles scanned:\n" + "\n".join(
+                sorted({(str(Path(r['folder']) / r['file']) if r.get('folder') else r['file'])
+                        for r in rows})) if rows else summary
+            page = build_html_report(
+                tool="fitslog", version=__version__,
+                repo_url="https://github.com/RakTikoo/fitslog",
+                verdict_label="PROBLEMS FOUND" if findings else "PASS",
+                verdict_class="invalid" if findings else "valid",
+                summary=(f"Scanned {root}: {len(rows)} file(s) in the night "
+                         f"log, {len(audits)} flagged file(s), "
+                         f"{len(unreadable_folders)} unreadable folder(s)."),
+                findings=findings,
+                artefact_label="Night-log summary",
+                artefact_text=artefact)
+            try:
+                Path(args.report_html).write_text(page, encoding="utf-8")
+            except OSError as exc:
+                print(f"fitslog: cannot write HTML report: {exc}", file=sys.stderr)
+                return 2
+            print(f"HTML report: {args.report_html}")
         print(summary)
         print(f"Night log: {args.out}")
         if args.audit:

@@ -1107,3 +1107,30 @@ class TestUnreadableFolders(TempTreeTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestHtmlReport(unittest.TestCase):
+    def test_scan_report_html(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path as _P
+        from fitslog.cli import main as cli_main
+        sample = _P(__file__).resolve().parent.parent / "examples"
+        gen = sample / "generate_sample_tree.py"
+        with tempfile.TemporaryDirectory() as td:
+            tree = _P(td) / "tree"
+            subprocess.run([sys.executable, str(gen), str(tree)],
+                           check=True, capture_output=True)
+            out = _P(td) / "report.html"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = cli_main(["scan", str(tree), "--out",
+                                 str(_P(td) / "log.csv"),
+                                 "--report-html", str(out)])
+            self.assertEqual(code, 0)
+            page = out.read_text(encoding="utf-8")
+        self.assertTrue(page.startswith("<!DOCTYPE html>"))
+        self.assertIn("fitslog report", page)
+        self.assertIn("PROBLEMS FOUND", page)
+        self.assertIn("no_wcs", page)
+        self.assertNotIn("<script", page)
